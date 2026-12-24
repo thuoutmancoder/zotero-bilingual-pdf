@@ -1,0 +1,9 @@
+{
+  "characters.json": "d858428fbe0ada92b439a5f277b51bc1b318fd985d80946a3ce859d7f2446a92",
+  "det.onnx": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+  "formula-encoder.onnx": "7df1a36154d82628f336ba0b55cff223e912aaa26fb7df112714d95160882e35",
+  "formula-step.onnx": "67a8ffe8a756210952865bacf84d8da43ec1ddf743685a2912d861aab9afe648",
+  "formula.json": "92a847553844849232903c3c7eece7ebb260a958f4d090beee5ecdd17eed99bf",
+  "layout.onnx": "cdb5e9c1a4a6a87aa5d2434ad79e27fc5db5d71ad6a8186e783bc734bfa716d4",
+  "rec.onnx": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+}

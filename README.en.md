@@ -1,6 +1,8 @@
 # Bilingual PDF for Zotero
 
-[简体中文](README.md) · [First translation](#first-translation) · [Compatibility](#local-recognition) · [Our story](#the-twenty-fifth-paper)
+**[Download the 3.0.0 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-3.0.0.xpi)** · [Recognition kits and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0)
+
+[简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
 
 Translate a research paper in Zotero 10 or 11. Read the source and translation together or save the translation as a separate attachment. Your original PDF stays in the library. Install the XPI and choose a translation provider. The extension handles PDF processing inside Zotero, without a separate PDF conversion server.
 
@@ -8,7 +10,9 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 >
 > Why did GPT-6.3 Astra and I keep coming back to page eight of a 74-page paper?
 
-**Version 3.0.0 is being prepared for its first public release.** These pages introduce the project. The installer, source code and optional recognition kits have not been published yet.
+![English sample on the left, Chinese translation on the right and the original figure on both sides](preview/bilingual.png)
+
+*Exported by 3.0.0 from a synthetic document with a prepared translation. [Download the sample PDF](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/demo-bilingual.pdf) to see the side-by-side layout.*
 
 ## First translation
 
@@ -41,18 +45,20 @@ Built-in English OCR is included. For difficult layouts and equations, extract o
 
 | Platform | Kit | Validation scope |
 | --- | --- | --- |
-| Windows 10/11 x64, Intel or AMD | `windows-x64` | Requires x86-64-v2. Desktop tests on Intel x64. AMD hardware testing is pending. |
-| Windows 11 ARM64 | `windows-arm64` | Archive and platform checks. Hardware test pending. |
-| Apple silicon (ARM64), macOS 14+ | `macos-arm64` | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
-| Intel Mac, macOS 13.4+ | `macos-x64` | Archive and platform checks. Hardware test pending. |
+| Windows 10/11 x64, Intel or AMD | [`windows-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-windows-x64-2.8.0.zip) | Requires x86-64-v2. Desktop tests on Intel x64. AMD hardware testing is pending. |
+| Windows 11 ARM64 | [`windows-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-windows-arm64-2.8.0.zip) | Archive and platform checks. Hardware test pending. |
+| Apple silicon (ARM64), macOS 14+ | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
+| Intel Mac, macOS 13.4+ | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | Archive and platform checks. Hardware test pending. |
 
-The Mac kits are unsigned and have not been notarized. Verify the origin of any local kit before running its code.
+The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
 
 ## Data and maintenance
 
 Translation uses your own service. Remote providers receive the text to translate. Model review may include the source and first translation. Optional upload of an entire equation page is off by default. For private work, use a trusted local model, local review, and check your sync settings. A provider such as Ollama must be running if you select it. Check important numerical values, signs and equations against the paper.
 
-Updates are manual. The author reserves all rights to the original project material. No open-source license has been selected.
+Updates are manual. Keep the last working installer and run `python -B tools/verify_release.py` from a trusted source tree for offline checks. See [build and acceptance](docs/发布与验收.md) and [maintenance](docs/维护流程.md) for details in Chinese.
+
+The original project code is provided with all rights reserved. No open-source license has been selected. See [project rights](RIGHTS.md) and [third-party notices](THIRD_PARTY.md).
 
 This is an independent project, unaffiliated with and not endorsed or sponsored by OpenAI. Codex and GPT-6.3 Astra assisted with development. You choose your translation provider. No ChatGPT subscription is required.
 

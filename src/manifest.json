@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "zotero-双语全文翻译",
+  "version": "3.0.0",
+  "description": "中英界面，直接翻译和对照阅读 PDF，支持本地识别与用量统计。Translate and compare PDFs in Zotero, with local OCR and request statistics.",
+  "applications": {
+    "zotero": {
+      "id": "zotero-bilingual-pdf@local.zotero",
+      "update_url": "https://updates.invalid/zotero-bilingual-pdf.json",
+      "strict_min_version": "10.0",
+      "strict_max_version": "11.*"
+    }
+  }
+}

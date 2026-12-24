@@ -1,0 +1,38 @@
+// A default can disappear from prefs.js on restart. Never treat a
+// missing selection as permission to activate an old saved login.
+pref("extensions.zotero.bilingualPDF.provider", "unconfigured");
+pref("extensions.zotero.bilingualPDF.recognitionMode", "hybrid");
+pref("extensions.zotero.bilingualPDF.ocrDpi", "300");
+pref("extensions.zotero.bilingualPDF.ocrCache", true);
+pref("extensions.zotero.bilingualPDF.ocrVerify", true);
+pref("extensions.zotero.bilingualPDF.useStructure", false);
+pref("extensions.zotero.bilingualPDF.structureWorker", "");
+pref("extensions.zotero.bilingualPDF.requestLimit", 10);
+pref("extensions.zotero.bilingualPDF.requestTimeout", 60);
+pref("extensions.zotero.bilingualPDF.maxConcurrentDocuments", 1);
+pref("extensions.zotero.bilingualPDF.maxConcurrentRequests", 3);
+pref("extensions.zotero.bilingualPDF.maxConcurrentPages", 10);
+pref("extensions.zotero.bilingualPDF.fontChinese", "SimSun");
+pref("extensions.zotero.bilingualPDF.fontEnglish", "Times New Roman");
+pref("extensions.zotero.bilingualPDF.openComparison", true);
+pref("extensions.zotero.bilingualPDF.translationFirst", false);
+pref("extensions.zotero.bilingualPDF.saveMono", false);
+pref("extensions.zotero.bilingualPDF.openMono", false);
+pref("extensions.zotero.bilingualPDF.saveDual", true);
+pref("extensions.zotero.bilingualPDF.openDual", true);
+pref("extensions.zotero.bilingualPDF.saveSpread", false);
+pref("extensions.zotero.bilingualPDF.openSpread", false);
+pref("extensions.zotero.bilingualPDF.saveColumnMono", false);
+pref("extensions.zotero.bilingualPDF.openColumnMono", false);
+pref("extensions.zotero.bilingualPDF.saveColumnDual", false);
+pref("extensions.zotero.bilingualPDF.openColumnDual", false);
+pref("extensions.zotero.bilingualPDF.saveColumnSpread", false);
+pref("extensions.zotero.bilingualPDF.openColumnSpread", false);
+pref("extensions.zotero.bilingualPDF.llmBatch", true);
+pref("extensions.zotero.bilingualPDF.llmDisableThinking", true);
+pref("extensions.zotero.bilingualPDF.llmGlossary", "");
+pref("extensions.zotero.bilingualPDF.proofMode", "local");
+pref("extensions.zotero.bilingualPDF.proofLimit", 30);
+pref("extensions.zotero.bilingualPDF.proofAll", false);
+pref("extensions.zotero.bilingualPDF.latexEquations", true);
+pref("extensions.zotero.bilingualPDF.allowFormulaUpload", false);

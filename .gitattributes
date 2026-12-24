@@ -1,0 +1,12 @@
+* text=auto eol=lf
+# Keep packaged files byte-exact for archived sources and Windows checkouts.
+src/** -text !eol
+local-ai/portable/*.cmd text eol=lf
+local-ai/portable/使用说明-*.md -text !eol
+tests/fixtures/*.json -text !eol
+*.wasm binary
+*.traineddata binary
+*.png binary
+*.zip binary
+*.xpi binary
+*.pdf binary

@@ -1,0 +1,297 @@
+<groupbox id="sfb-service">
+  <hbox align="center" style="flex-wrap:wrap;gap:.5em;margin:0 0 .35em">
+    <button id="sfb-setup-toggle" label="快速设置" aria-controls="sfb-setup"/>
+    <button id="sfb-usage-toggle" label="用量统计" aria-controls="sfb-usage" aria-expanded="false"/>
+    <spacer flex="1"/>
+    <label id="sfb-release" style="opacity:.75" value="3.0.0"/>
+  </hbox>
+  <html:div id="sfb-usage" hidden="hidden" style="border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:.65em;padding:.9em;margin:.2em 0 .6em">
+    <html:strong>本次会话用量</html:strong>
+    <html:div style="overflow-x:auto;margin:.5em 0">
+      <html:table style="width:100%;text-align:end;font-variant-numeric:tabular-nums;line-height:1.65;border-spacing:.35em 0">
+        <html:thead><html:tr>
+          <html:th style="text-align:start">请求类型</html:th><html:th>次数</html:th>
+          <html:th>进行中</html:th><html:th>失败</html:th><html:th>发送</html:th><html:th>接收</html:th>
+        </html:tr></html:thead>
+        <html:tbody id="sfb-usage-rows"/>
+      </html:table>
+    </html:div>
+    <html:div id="sfb-usage-local" style="margin:.4em 0"/>
+    <html:details id="sfb-usage-recent">
+      <html:summary style="cursor:pointer">各文献用量</html:summary>
+      <html:div id="sfb-usage-documents" style="margin:.4em 0;line-height:1.6"/>
+    </html:details>
+    <html:p style="opacity:.82;margin:.5em 0">包含重试和测试连接，流量为请求内容及响应的估算值，不含网络协议开销。统计只保留数字，重启或停用后清空。</html:p>
+    <hbox align="center" style="flex-wrap:wrap">
+      <button id="sfb-usage-refresh" label="刷新"/>
+      <button id="sfb-usage-clear" label="清空统计"/>
+    </hbox>
+  </html:div>
+  <html:div id="sfb-setup" hidden="hidden" style="border-inline-start:3px solid AccentColor;background:color-mix(in srgb,AccentColor 7%,transparent);padding:.7em 1em;margin:.2em 0 .55em;line-height:1.5">
+    <html:strong id="sfb-setup-heading" aria-live="polite"/>
+    <html:div id="sfb-setup-one">
+      <html:div>选择服务和译入语言，填写接口信息后点“保存并使用”。界面语言不会改变译入语言。</html:div>
+      <html:div>仅“测试连接”会发送一句测试文字。翻译时，所选服务会收到待译内容。</html:div>
+    </html:div>
+    <html:div id="sfb-setup-two" hidden="hidden">
+      <html:div>可以直接使用内置识别。若要加强版面、文字和公式识别，请完整解压与你的系统匹配的可信识别包。</html:div>
+      <html:div id="sfb-setup-platform" style="margin:.4em 0;overflow-wrap:anywhere"/>
+      <html:div>选择文件夹后将运行包内的 Python 和脚本。用本机样页测试通过后才会启用。快速模式会切换为智能模式。</html:div>
+      <button id="sfb-setup-kit" label="选择文件夹并测试…"/>
+      <html:div id="sfb-setup-worker" aria-live="polite" style="overflow-wrap:anywhere"/>
+    </html:div>
+    <html:div id="sfb-setup-three" hidden="hidden">
+      <html:label for="sfb-setup-format">生成的 PDF</html:label>
+      <html:select id="sfb-setup-format" style="max-width:100%;margin:.5em 0">
+        <html:option value="keep">保留当前设置</html:option>
+        <html:option value="Dual">双语交替页 · 阅读器内可拖动分栏</html:option>
+        <html:option value="Spread">左右并排 · 固定宽页</html:option>
+        <html:option value="Mono">纯译文 · 只保存译文页</html:option>
+      </html:select>
+      <html:div id="sfb-setup-current"/>
+      <html:div>选择新格式后只保存并打开该格式。多选和单栏选项可在下方“默认生成文件”调整。</html:div>
+    </html:div>
+    <hbox align="center" style="margin-top:.4em;flex-wrap:wrap;gap:.35em">
+      <button id="sfb-setup-back" label="上一步"/>
+      <button id="sfb-setup-next" label="下一步"/>
+      <description id="sfb-setup-notice" style="flex:1;min-width:10em" aria-live="polite"/>
+    </hbox>
+  </html:div>
+  <html:div id="sfb-service-fields">
+    <html:h2 style="margin:0.25em 0">内置翻译服务</html:h2>
+    <html:div style="display:grid;grid-template-columns:auto minmax(10em,1fr);gap:.4em .8em;align-items:center;margin:.4em 0">
+      <label value="服务" control="sfb-provider"/>
+      <menulist id="sfb-provider" style="min-width:0"><menupopup/></menulist>
+      <label data-sfb="direct" value="接口地址" control="sfb-url"/>
+      <html:input data-sfb="direct" id="sfb-url" type="password" autocomplete="off" style="min-width:0" placeholder="https://…"/>
+      <html:span data-sfb="direct"/>
+      <hbox data-sfb="direct" align="center" style="flex-wrap:wrap">
+        <checkbox id="sfb-visible" label="显示地址"/>
+      </hbox>
+      <label data-sfb="key" value="API 密钥" control="sfb-key"/>
+      <html:div data-sfb="key" style="display:flex;align-items:center;gap:.4em">
+        <html:input id="sfb-key" type="password" autocomplete="off" style="flex:1;min-width:0"/>
+        <checkbox id="sfb-clear-key" label="清除密钥"/>
+      </html:div>
+      <label data-sfb="model" value="模型" control="sfb-model"/>
+      <html:input data-sfb="model" id="sfb-model" type="text" placeholder="填写服务支持的模型名"/>
+      <label data-sfb="region" value="区域" control="sfb-region"/>
+      <html:input data-sfb="region" id="sfb-region" type="text" placeholder="全局资源可留空"/>
+      <label data-sfb="direct" value="语言" control="sfb-from"/>
+      <html:div data-sfb="direct" style="display:flex;gap:.5em;align-items:center">
+        <html:input id="sfb-from" style="width:7em" aria-label="源语言" placeholder="auto"/>
+        <html:span>→</html:span>
+        <html:input id="sfb-to" style="width:7em" aria-label="目标语言" placeholder="zh-CN"/>
+      </html:div>
+    </html:div>
+    <html:div data-sfb="model" style="display:flex;flex-direction:column;gap:.3em;margin:.35em 0">
+      <checkbox id="sfb-llm-batch" label="整页上下文批量翻译（统一术语、提速省费，异常自动回退单段）" preference="extensions.zotero.bilingualPDF.llmBatch"/>
+      <checkbox id="sfb-llm-no-thinking" label="禁用思考模式（适配 DeepSeek Flash 等思考模型）" preference="extensions.zotero.bilingualPDF.llmDisableThinking"/>
+      <label value="自定义术语表（可选，每行 英文=中文）" control="sfb-llm-glossary"/>
+      <html:textarea id="sfb-llm-glossary" rows="3" style="width:100%;min-width:0;box-sizing:border-box;resize:vertical" preference="extensions.zotero.bilingualPDF.llmGlossary" placeholder="&#10;microwave absorption=微波吸收&#10;reflection loss=反射损耗"/>
+    </html:div>
+    <description id="sfb-provider-tip"/>
+    <hbox align="center" style="margin-top:.4em;flex-wrap:wrap">
+      <button id="sfb-apply" label="保存并使用"/>
+      <button id="sfb-save-editor" data-sfb="model" label="仅保存模型配置" tooltiptext="保存模型供下方校订使用，保留当前主翻译服务"/>
+      <button id="sfb-test" label="测试连接" tooltiptext="向所选接口发送一句英文测试文字，可能消耗少量额度"/>
+      <button id="sfb-forget" label="删除此配置"/>
+    </hbox>
+    <description id="sfb-service-status" aria-live="polite"/>
+  </html:div>
+</groupbox>
+<groupbox id="sfb-equations">
+  <html:h2 style="margin:0.25em 0">原版面与公式</html:h2>
+  <description>译文按原页的段落和分栏排版，图表、参考文献和原文页保留。可在「默认生成文件」中选择一种或多种版式。</description>
+  <checkbox id="sfb-latex-equations" label="独立公式 LaTeX 识别与重排（优先本地识别）" preference="extensions.zotero.bilingualPDF.latexEquations"/>
+  <checkbox id="sfb-formula-upload" label="本地识别未能提取公式时，允许向主翻译接口发送所在页 PDF" preference="extensions.zotero.bilingualPDF.allowFormulaUpload"/>
+  <description id="sfb-formula-hint">仅在主服务为 OpenAI 兼容接口且支持文件解析时可用。默认关闭。开启后会发送整页内容，可能额外计费。</description>
+</groupbox>
+<groupbox id="sfb-proof">
+  <html:h2 style="margin:0.25em 0">译文校订</html:h2>
+  <description>适用于简体中文译文。校订在完整段落分回各栏之前进行，保留原文页和独立公式。</description>
+  <html:div style="display:grid;grid-template-columns:auto minmax(8em,1fr);align-items:center;gap:.4em .8em;margin:.4em 0">
+    <label value="校订方式" control="sfb-proof-mode"/>
+    <menulist id="sfb-proof-mode" preference="extensions.zotero.bilingualPDF.proofMode" style="min-width:0">
+      <menupopup>
+        <menuitem value="local" label="本地校订（默认，无追加请求）"/>
+        <menuitem value="repair" label="本地校订 + 当前翻译服务补译疑似遗漏"/>
+        <menuitem value="openai" label="本地校订 + OpenAI 兼容模型精校"/>
+        <menuitem value="ollama" label="本地校订 + Ollama 模型精校"/>
+        <menuitem value="off" label="关闭译文校订"/>
+      </menupopup>
+    </menulist>
+  </html:div>
+  <description id="sfb-proof-hint" aria-live="polite" style="overflow-wrap:anywhere"/>
+  <hbox id="sfb-proof-budget" align="center" style="flex-wrap:wrap;gap:.4em">
+    <label control="sfb-proof-limit" value="每篇最多追加请求"/>
+    <html:input id="sfb-proof-limit" type="number" min="1" max="500" step="1" required="required" style="width:5em"
+      preference="extensions.zotero.bilingualPDF.proofLimit"/>
+    <label value="次（1–500，默认 30）"/>
+  </hbox>
+  <checkbox id="sfb-proof-all" preference="extensions.zotero.bilingualPDF.proofAll"
+            label="也精校普通正文（会增加接口用量，仍受每篇上限约束）"/>
+  <html:details id="sfb-proof-recent" style="margin-top:.5em;min-width:0">
+    <html:summary style="cursor:pointer;font-weight:600">校订记录</html:summary>
+    <html:p style="margin:.4em 0">仅在本次 Zotero 会话保留最近 24 篇的节选。页码按原 PDF 顺序计算，优先显示待核对的段落。</html:p>
+    <html:div style="display:flex;align-items:center;gap:.45em;flex-wrap:wrap">
+      <html:select id="sfb-proof-paper" aria-label="查看文献的校订记录" style="min-width:8em;max-width:100%;flex:1;width:12em"/>
+      <html:button type="button" id="sfb-proof-refresh">刷新</html:button>
+      <html:button type="button" id="sfb-proof-clear">清空记录</html:button>
+    </html:div>
+    <html:p id="sfb-proof-summary" aria-live="polite" style="margin:.55em 0"/>
+    <html:div id="sfb-proof-list" style="overflow:auto;max-height:27em;overflow-wrap:anywhere;user-select:text"/>
+  </html:details>
+</groupbox>
+<groupbox id="sfb-recognition">
+  <html:h2 style="margin:0.25em 0">PDF 识别</html:h2>
+  <html:div style="display:grid;grid-template-columns:max-content minmax(9em,1fr) max-content minmax(6em,0.55fr);gap:.6em;align-items:center">
+    <label value="识别模式" control="sfb-recognition-mode"/>
+    <menulist id="sfb-recognition-mode" preference="extensions.zotero.bilingualPDF.recognitionMode" style="min-width:0">
+      <menupopup>
+        <menuitem value="native" label="快速 · 原生文字层"/>
+        <menuitem value="hybrid" label="智能 · 按需识别（推荐）"/>
+        <menuitem value="full" label="高精度 · 逐页识别"/>
+      </menupopup>
+    </menulist>
+    <label value="识别分辨率" control="sfb-ocr-dpi"/>
+    <menulist id="sfb-ocr-dpi" preference="extensions.zotero.bilingualPDF.ocrDpi" style="min-width:0">
+      <menupopup>
+        <menuitem value="200" label="200 dpi"/>
+        <menuitem value="300" label="300 dpi"/>
+        <menuitem value="450" label="450 dpi"/>
+      </menupopup>
+    </menulist>
+  </html:div>
+  <description id="sfb-recognition-hint" style="margin:.5em 0"/>
+  <checkbox id="sfb-ocr-verify" label="核对可疑的负号、科学符号及单位" preference="extensions.zotero.bilingualPDF.ocrVerify"/>
+  <checkbox id="sfb-ocr-cache" label="在本次 Zotero 会话中复用识别结果" preference="extensions.zotero.bilingualPDF.ocrCache"/>
+  <hbox align="center" style="flex-wrap:wrap;margin:.4em 0">
+    <button id="sfb-ocr-test" label="测试内置 OCR"/>
+    <button id="sfb-ocr-clear" label="清除识别缓存"/>
+  </hbox>
+  <description id="sfb-ocr-status" aria-live="polite"/>
+  <description>内置英文 OCR（Tesseract）随插件安装。识别在本机进行，待译文字由所选翻译服务处理。</description>
+  <html:h3 style="margin:.7em 0 .2em">本地增强识别</html:h3>
+  <hbox align="center" style="flex-wrap:wrap;gap:.35em">
+    <checkbox id="sfb-structure" label="启用本地增强识别" preference="extensions.zotero.bilingualPDF.useStructure"/>
+    <button id="sfb-choose-folder" label="选择文件夹并测试…"/>
+    <button id="sfb-choose-structure" label="选择脚本…"/>
+    <button id="sfb-test-structure" label="测试本地识别"/>
+  </hbox>
+  <description id="sfb-platform" style="font-weight:bold"/>
+  <description id="sfb-kit-name" style="overflow-wrap:anywhere"/>
+  <description>完整解压可信识别包后选择文件夹，旧版可选择 SFB-Structure.py。插件将运行包内的 Python 和脚本，测试通过后才会启用。</description>
+  <description id="sfb-structure-worker" style="overflow-wrap:anywhere;word-break:break-all;min-width:0"/>
+  <description id="sfb-structure-hint" aria-live="polite"/>
+  <description>测试只使用本机生成的样页，不发送论文，不消耗翻译额度。</description>
+  <description id="sfb-structure-status" aria-live="polite" style="overflow-wrap:anywhere"/>
+</groupbox>
+<groupbox id="sfb-fonts">
+  <html:h2 style="margin:0.25em 0">译文字体</html:h2>
+  <html:div style="display:grid;grid-template-columns:auto minmax(7em,1fr) auto minmax(10em,1.1fr) auto;gap:0.35em;align-items:center">
+    <label id="sfb-zh-label" control="sfb-font-zh" value="中文"/>
+    <menulist id="sfb-font-zh" aria-labelledby="sfb-zh-label" style="min-width:0"
+              preference="extensions.zotero.bilingualPDF.fontChinese">
+      <menupopup/>
+    </menulist>
+    <label id="sfb-en-label" control="sfb-font-en" value="英文和数字"/>
+    <menulist id="sfb-font-en" aria-labelledby="sfb-en-label" style="min-width:0"
+              preference="extensions.zotero.bilingualPDF.fontEnglish">
+      <menupopup/>
+    </menulist>
+    <button id="sfb-font-reset" label="恢复默认" tooltiptext="恢复系统默认选择"/>
+  </html:div>
+  <html:div style="margin:0.5em 0;padding:0.6em 0.8em;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:6px">
+    <html:div id="sfb-font-preview" lang="zh-CN" aria-label="译文字体预览"/>
+  </html:div>
+  <description id="sfb-font-resolved"/>
+  <description>只影响新生成的译文。原文页和已有文件保持不变。缺字时使用可用的替代字体，缺少粗体字形时改用同系统的粗体字体。</description>
+</groupbox>
+<groupbox id="sfb-files">
+  <html:h2 style="margin:0.25em 0">默认生成文件</html:h2>
+  <description>多选时只翻译一次，每种格式保存为一份附件。</description>
+  <html:div style="display:grid; grid-template-columns:max-content minmax(10em,1fr) max-content; align-items:center; gap:0.55em 1em; margin:0.7em 0">
+      <html:strong>保存为附件</html:strong>
+      <html:strong>页面布局</html:strong>
+      <html:strong>自动打开</html:strong>
+      <checkbox id="sfb-save-Mono" label="纯译文" data-output="Mono"
+                preference="extensions.zotero.bilingualPDF.saveMono"/>
+      <html:span style="opacity:0.82">仅译文页，含图表和参考文献</html:span>
+      <checkbox id="sfb-open-Mono" aria-label="生成后打开纯译文" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openMono"/>
+      <checkbox id="sfb-save-Dual" label="双语交替页" data-output="Dual"
+                preference="extensions.zotero.bilingualPDF.saveDual"/>
+      <html:span style="opacity:0.82">原文一页、译文一页，可拖动分栏对照</html:span>
+      <checkbox id="sfb-open-Dual" aria-label="生成后打开双语交替页" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openDual"/>
+      <checkbox id="sfb-save-Spread" label="左右并排" data-output="Spread"
+                preference="extensions.zotero.bilingualPDF.saveSpread"/>
+      <html:span style="opacity:0.82">原文和译文放在同一张宽页上</html:span>
+      <checkbox id="sfb-open-Spread" aria-label="生成后打开左右并排" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openSpread"/>
+      <html:div style="grid-column:1 / -1; font-weight:600; margin-top:0.5em">双栏论文 · 适合窄屏</html:div>
+      <checkbox id="sfb-save-ColumnMono" label="单栏译文" data-output="ColumnMono"
+                preference="extensions.zotero.bilingualPDF.saveColumnMono"/>
+      <html:span style="opacity:0.82">将双栏译文按阅读顺序上下拼接</html:span>
+      <checkbox id="sfb-open-ColumnMono" aria-label="生成后打开单栏译文" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openColumnMono"/>
+      <checkbox id="sfb-save-ColumnDual" label="单栏双语" data-output="ColumnDual"
+                preference="extensions.zotero.bilingualPDF.saveColumnDual"/>
+      <html:span style="opacity:0.82">拆成单栏，再按原文、译文交替分页</html:span>
+      <checkbox id="sfb-open-ColumnDual" aria-label="生成后打开单栏双语" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openColumnDual"/>
+      <checkbox id="sfb-save-ColumnSpread" label="单栏左右并排" data-output="ColumnSpread"
+                preference="extensions.zotero.bilingualPDF.saveColumnSpread"/>
+      <html:span style="opacity:0.82">拆成单栏，再把对应的两栏左右并排</html:span>
+      <checkbox id="sfb-open-ColumnSpread" aria-label="生成后打开单栏左右并排" style="justify-self:center"
+                preference="extensions.zotero.bilingualPDF.openColumnSpread"/>
+  </html:div>
+  <description id="sfb-file-hint" aria-live="polite"/>
+  <checkbox id="sfb-first" label="双语文件中译文在前（并排时译文在左）"
+            preference="extensions.zotero.bilingualPDF.translationFirst"/>
+  <checkbox id="bilingual-pdf-open-comparison"
+            label="自动打开交替页时，使用可拖动的左右对照"
+            preference="extensions.zotero.bilingualPDF.openComparison"/>
+  <description>交替页支持在 Zotero 中拖动分界线。并排 PDF 的分界线固定。单栏模式会保留跨栏图表，无法安全分栏的页面保持整页。</description>
+</groupbox>
+<groupbox id="sfb-concurrency">
+  <html:h2 style="margin:0.25em 0">翻译并发</html:h2>
+  <hbox align="center">
+    <html:label for="bilingual-pdf-documents">同时翻译文献数</html:label>
+    <html:input id="bilingual-pdf-documents" type="number"
+                min="1" max="10" step="1" required="required"
+                aria-describedby="bilingual-pdf-documents-help"
+                style="width: 6em; margin-inline-start: 0.75em"
+                preference="extensions.zotero.bilingualPDF.maxConcurrentDocuments"/>
+  </hbox>
+  <description id="bilingual-pdf-documents-help">可同时识别和翻译 1–10 篇 PDF，默认 1 篇。各篇共享请求总上限，排版打印和附件保存依次处理。并发篇数越多，内存占用越高。</description>
+  <hbox align="center" style="flex-wrap:wrap;gap:.4em">
+    <label control="sfb-limit" value="请求总上限"/>
+    <html:input id="sfb-limit" type="number" min="1" max="100" step="1" required="required" style="width:5em"
+      preference="extensions.zotero.bilingualPDF.requestLimit"/>
+    <label control="sfb-timeout" value="单次超时（秒）"/>
+    <html:input id="sfb-timeout" type="number" min="5" max="300" step="1" required="required" style="width:5em"
+      preference="extensions.zotero.bilingualPDF.requestTimeout"/>
+  </hbox>
+  <description>请求总上限为 1–100，默认 10。接口限流时可降至 2–4。超时为 5–300 秒，默认 60 秒。暂时失败最多重试 5 次。</description>
+  <hbox align="center">
+    <html:label for="bilingual-pdf-pages">同时翻译页数</html:label>
+    <html:input id="bilingual-pdf-pages" type="number"
+                min="1" max="10" step="1" required="required"
+                aria-describedby="bilingual-pdf-pages-help"
+                style="width: 6em; margin-inline-start: 0.75em"
+                preference="extensions.zotero.bilingualPDF.maxConcurrentPages"/>
+  </hbox>
+  <description id="bilingual-pdf-pages-help">同一份 PDF 同时翻译的页数。可填 1–10 的整数，默认 10。</description>
+  <hbox align="center">
+    <html:label for="bilingual-pdf-concurrency">每页并发数</html:label>
+    <html:input id="bilingual-pdf-concurrency" type="number"
+                min="1" max="100" step="1" required="required"
+                aria-describedby="bilingual-pdf-concurrency-help"
+                style="width: 6em; margin-inline-start: 0.75em"
+                preference="extensions.zotero.bilingualPDF.maxConcurrentRequests"/>
+  </hbox>
+  <description id="bilingual-pdf-concurrency-help">每页同时翻译的文本片段数。可填 1–100 的整数，默认 3。</description>
+  <description>设置自动保存，新发起的翻译使用修改后的数值。</description>
+</groupbox>

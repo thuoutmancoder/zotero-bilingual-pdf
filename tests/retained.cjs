@@ -1,0 +1,201 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+const PDFLib=require("../src/vendor/pdf-lib.min.js");
+const {PDFName,PDFDocument}=PDFLib;
+const ctx=vm.createContext({PDFLib,TextEncoder});
+for(const f of ["fonts","inline-math","text","reading","layout","math-art","table-art","native","destinations"])
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,"../src",f+".js"),"utf8"),ctx);
+const {FulltextReading:R,FulltextNative:{_test:N},FulltextDestinations:D}=ctx;
+
+test("footer page selection does not depend on a table mask or intercept numeric data",()=>{
+  const folio=(text,center=300,y=757)=>({text,size:8,rect:[center-6,y,center+6,y+7],glyphBoxes:[["2"]]});
+  const keep=(a, ...others)=>N.isFolio(a,{width:600,height:800,lines:[a,...others]});
+  assert.ok(keep(folio("429")));
+  assert.ok(keep(folio("07")));
+  assert.ok(keep(folio("e04286 (17 of 22)",230)));
+  assert.ok(keep(folio("2105553 (2 of 24)")));
+  assert.ok(keep(folio("1",556),{...folio("Reports",75),identifier:true}));
+  assert.ok(keep(folio("21934"),folio("DOI: 10.1000/abc",504)));
+  for(const row of [folio("8",320,450),folio("110",80,751),folio("1",557),
+    folio("0"),folio("e04286 (23 of 22)"),folio("(2)"),folio("[7]"),folio("3.5"),
+    {...folio("8"),ocr:true},{...folio("9"),equation:true},{...folio("99"),rotation:90}])
+    assert.equal(keep(row),false,row.text);
+  assert.equal(keep(folio("102"),folio("100",180),folio("104",420)),false);
+});
+
+test("a real, well-placed operator between numbers can have two word spaces",()=>{
+  const row=[{c:"7",rect:[5,7,10,14],baseline:42},{c:"1",rect:[22,7,27,14],baseline:42}];
+  const allowed=(op,skip=new Map(),y=42)=>R.spacedBinary(row,skip,[13.1,y],[18.3,y],op,9);
+  assert.ok(allowed("×") && allowed("∼"));
+  assert.ok(!allowed("×",new Map([[0,false]])));
+  assert.ok(!allowed("×",new Map(),39));
+  assert.ok(!allowed(" "));
+  row[1].c="x";
+  assert.ok(!allowed("×"));
+  row[0].c=")";row[0].baseline=38.1;
+  row[1].c="G";
+  assert.ok(allowed("−"));
+  assert.ok(!allowed("×"));
+  row[0].baseline=34;
+  assert.ok(!allowed("−"));
+});
+
+test("state and equilibrium indices are restored only with an exact parallel within the same block",()=>{
+  const prefix="(p<sub>CO(g)</sub>/p<sub>CO2(g)";
+  const first=prefix+")</sub>eq",second=prefix+"</sub>)<sub>eq</sub>";
+  assert.equal(R.repeatedIndex(first),first);
+  assert.equal(R.repeatedIndex(first+" and "+second),second+" and "+second);
+  const other=first+" and "+second.replace("CO2","H2O");
+  assert.equal(R.repeatedIndex(other),other);
+});
+
+test("selection changes verified symbol slots, leaving ordinary letters alone",()=>{
+  const line={text:"R (Ω) − ε′",size:7,glyphBoxes:[..."R(Ω)−ε′"].map((c,i)=>[c,i*4])};
+  const rec=[..."R(X)\u0002e0"].map((txt,i)=>({txt,x:i*4,family:"ABCDEF+AdvP4C4E74"}));
+  assert.equal(N.retainedGlyphs(line,rec).map(g=>g.as||g.txt).join(""),"R(Ω)−ε′");
+  assert.ok(!rec.some(g=>g.as));
+  assert.ok(!N.retainedGlyphs(line,rec.slice(1)));
+  assert.ok(!N.retainedGlyphs(line,rec.map((g,i)=>i===2?{...g,x:g.x-1}:g)));
+  assert.ok(!N.retainedGlyphs(line,rec.map(g=>({...g,family:"Body"}))));
+  assert.ok(!N.retainedGlyphs({...line,text:"R (Ω) ÷ ε′"},rec));
+  const letters=[{x:3,txt:"L"},{x:6,txt:"u"},{x:5,txt:"\u0308"},{x:8,txt:","}];
+  assert.equal(N.retainedGlyphs({text:"Lu,\u0308",size:8},letters),letters);
+});
+
+test("variant fonts must agree on the width, descriptor and encoding",async()=>{
+  const doc=await PDFDocument.create(),c=doc.context;
+  function dict(o){return c.register(c.obj(o));}
+  const desc=dict({Type:"FontDescriptor"});
+  const resource=(encoding,width=500,descriptor=desc,first=150)=>dict({
+    Type:"Font",Subtype:"Type1",BaseFont:"AAAAAA+Sub",FontDescriptor:descriptor,
+    FirstChar:first,LastChar:first,Widths:[width],Encoding:encoding
+  });
+  const w=PDFName.of("WinAnsiEncoding"),e=dict({BaseEncoding:"WinAnsiEncoding",Differences:[29,"minus","fi","fl"]});
+  const use=(a,b,code=150,s="–",u=.5)=>N.retainedSlot(doc,new Set([a,b]),code,s,u)?.ref;
+  const first=resource(w),second=resource(e);
+  assert.equal(use(first,second),first);
+  assert.equal(use(first,resource(e,400)),first);
+  assert.equal(use(first,resource(e,400),150,"–",.777),undefined);
+  assert.equal(use(first,resource(e,500,dict({}))),undefined);
+  assert.equal(use(first,resource(dict({BaseEncoding:"WinAnsiEncoding",Differences:[150,"bullet"]}))),undefined);
+  const lf=resource(e,500,desc,31);
+  assert.equal(use(first,lf,31,"ﬂ"),lf);
+  assert.equal(use(first,lf,31,"ff"),undefined);
+  const narrow=resource(e,500,desc,100);
+  assert.equal(use(narrow,resource(e,500,desc,100),100,"d"),narrow);
+});
+
+test("a descendant subset name resolves only through its own Identity-H parent",async()=>{
+  const d=await PDFDocument.create(),p=d.addPage([275,345]),c=d.context;
+  const alias="PQRZJD+AbcdefTghjyuTest";
+  const font=()=>c.register(c.obj({Type:"Font",BaseFont:"PQRZJD+TghjyuTest",Subtype:"Type0",
+    Encoding:"Identity-H",DescendantFonts:[{BaseFont:alias,Subtype:"CIDFontType2"}]}));
+  const f=font();
+  p.node.set(PDFName.of("Resources"),c.obj({Font:{F:f}}));
+  assert.equal(N.formFaces(p).get(alias).ref,f);
+  assert.equal(N.formFaces(p).has("Test"),false);
+  p.node.set(PDFName.of("Resources"),c.obj({Font:{F:f,G:font()}}));
+  assert.equal(N.formFaces(p).get(alias),null);
+});
+
+test("malformed optional link hints never prevent printing",async()=>{
+  const d=await PDFDocument.create(),a=d.addPage([222,330]),b=d.addPage([222,330]),c=d.context;
+  a.node.set(PDFName.of("Annots"),c.obj(123));
+  b.node.set(PDFName.of("Annots"),c.obj(["bad",{Subtype:"Link",Dest:PDFLib.PDFString.of("bib5")}]));
+  const pages=[1,2].map(()=>({layout:{transform:[1,0,0,1,0,0],lines:[{text:"[2] Sample"}]}}));
+  assert.equal(D.inspect(pages,[a,b],{namedDests:new Map([["bib5",{}]])},{}).size,0);
+});
+
+test("charges require a raised sign after an element and carry its line break",()=>{
+  const visible=new Map(),entry={start:[21,54],end:[25.2,54],operator:"−",em:6,fontName:"ABCDEF+AdvP4C4E74"};
+  function pair(symbol="O"){
+    return [{c:symbol,fontSize:9,baseline:50,rect:[11,48,17,57]},
+      {c:"2",fontSize:6,baseline:54,rect:[17,53,21,58],lineBreakAfter:true,paragraphBreakAfter:true}];
+  }
+  const row=pair(),map=new Map();
+  assert.ok(R.attachCharge(row,visible,map,entry));
+  assert.equal(map.get(1).c,"−");assert.ok(map.get(1).lineBreakAfter && map.get(1).paragraphBreakAfter);
+  assert.ok(!row[1].lineBreakAfter && !row[1].paragraphBreakAfter);
+  assert.ok(!R.attachCharge(pair("o"),visible,new Map(),entry));
+  assert.ok(!R.attachCharge(pair(),visible,new Map(),{...entry,fontName:"Body"}));
+  assert.ok(!R.attachCharge(pair(),visible,new Map(),{...entry,start:[21,50]}));
+  assert.ok(!R.attachCharge(pair(),new Map([[1,false]]),new Map(),entry));
+  const sub=pair();sub[1].baseline=48;
+  assert.ok(R.attachCharge(sub,visible,new Map(),entry));
+  const next=pair().concat({c:"−",rect:[21,53,24,57],baseline:54});
+  assert.ok(!R.attachCharge(next,visible,new Map(),entry));
+});
+
+test("control-coded glyphs are interpreted in their own font before checking the operands",()=>{
+  const L=ctx.PDFLayout._test;
+  assert.equal(L.decodeGlyphName("/2206","ABCDEF+LucidaSansUnicode22"),"Δ");
+  assert.notEqual(L.decodeGlyphName("/2206","Garamond"),"Δ");
+  const row=[{c:"Þ",fontName:"ABCDEF+AdvP4C4E74",rect:[11,12,13,18],baseline:15.2},
+    {c:"G",fontName:"Body",rect:[25,15,30,24],baseline:19}];
+  const ok=()=>R.spacedBinary(row,new Map(),[16,19],[23,19],"−",9,g=>L.legacyGlyph(g).c);
+  assert.ok(ok());
+  row[0].fontName="Other";assert.ok(!ok());
+  row[0].c="h";row[0].baseline=19;row[1].c="4";
+  assert.ok(R.spacedBinary(row,new Map(),[16,19],[23,19],"×",9));
+});
+
+test("a wrapped subpanel range keeps the entire printed dash on the previous row",()=>{
+  const entry={start:[220,208],end:[222,208],em:8,fontName:"TeX_CM_Maths_Symbols"};
+  function pair(a,b){
+    return [...a,...b].map((c,i)=>{
+      const first=i<a.length,x=first?220+4*(i-a.length):32+(i-a.length)*4,y=first?208:198;
+      return {c,baseline:y,rect:[x,y-2,x+4,y+6],lineBreakAfter:i===a.length-1};
+    });
+  }
+  const r=pair("(1)","(3)"),m=new Map(),v=new Map();
+  assert.ok(R.wrappedRange(r,v,m,entry));
+  assert.ok(m.get(2).rect[2]>226 && m.get(2).lineBreakAfter && !r[2].lineBreakAfter);
+  assert.ok(R.wrappedRange(pair("(a)","(h)"),v,new Map(),entry));
+  assert.ok(!R.wrappedRange(pair("(a)","and"),v,new Map(),entry));
+  assert.ok(!R.wrappedRange(pair("(SAMPLE)","(h)"),v,new Map(),entry));
+  assert.ok(!R.wrappedRange(pair("(a)","(h)"),v,new Map(),{...entry,start:[230,208]}));
+});
+
+test("retained text clears the stroke overhang without consuming adjacent ink or a rule",()=>{
+  const w=15,h=15,a=new Uint8Array(w*h*4),b=a.slice();
+  function ink(x,y,arr=a){arr[4*(y*w+x)+1]=122;}
+  for(let x=0;x<w;x++){ink(x,3);ink(x,3,b);}
+  for(let y=4;y<10;y++)ink(7,y);
+  ink(6,4);ink(5,4);ink(4,4);ink(3,4);ink(7,2);
+  const edges=()=>N.inkEdges(a,b,w,h,[4,6,11,11]);
+  assert.deepEqual(Array.from(edges()),[3,4,11,11]);
+  for(let x=10;x<w;x++)ink(x,8);
+  assert.equal(edges(),null);
+});
+
+test("a prime after a material variable does not remap a prose apostrophe",()=>{
+  const rec=[..."A’sμ’’"].map((txt,x)=>({txt,x}));
+  const out=N.retainedGlyphs({text:"A’s μ″",size:8},rec);
+  assert.equal(out.map(g=>g.as||g.txt).join(""),"A’sμ′′");
+  assert.ok(!N.retainedGlyphs({text:"A’s μ′",size:8},rec));
+});
+test("only paired table brackets and geometrically aligned accents become vector glyphs",()=>{
+  const A=ctx.FulltextTableArt._test;
+  const line={rect:[20,15,25,22],size:7,text:"d",glyphBoxes:[["d",20,15,25,22]]};
+  const a={c:"⟨",x:17,r:19.9,t:15,b:21},b={c:"⟩",x:25.2,r:28,t:15,b:21};
+  assert.equal(A.match(a,line,[a,b]),"pair");
+  assert.equal(A.match(b,line,[a,b]),"pair");
+  assert.equal(A.match(a,line,[a]),undefined);
+  assert.equal(A.match(a,line,[a,{...b,t:15.6}]),undefined);
+  assert.equal(A.match({c:"\u0303",x:21,r:23,t:13.5,b:14.6},line,[]),"accent");
+  assert.equal(A.match({c:"\u0303",x:27,r:28,t:13.5,b:14.6},line,[]),undefined);
+  assert.equal(A.match({c:"σ",x:25.1,r:28,t:17,b:21},line,[]),undefined);
+  assert.equal(A.match({c:"σ",x:25.1,r:28,t:17,b:21},{...line,text:"ln"},[]),"operand");
+});
+test("a coloured legend, rule through a glyph, or unseparated edge disables vector erasure",()=>{
+  const A=ctx.FulltextTableArt._test,g={x:5,r:9,t:8,b:11},k=2;
+  const w=12,h=10,data=new Uint8Array(w*h*4).fill(255);
+  const canvas={width:99,height:99,getContext:()=>({getImageData:()=>({data})})};
+  const isolate=()=>A.isolated(canvas,k,g);
+  assert.ok(!isolate());
+  for(let y=3;y<=5;y++)data.fill(0,4*(w*y+4),4*(w*y+5)-1);
+  assert.ok(isolate());
+  data[0]=0;assert.ok(!isolate());
+  data[0]=255;data[(w*3+4)*4]=100;assert.ok(!isolate());
+});

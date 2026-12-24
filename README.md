@@ -1,6 +1,8 @@
 # Zotero 双语全文翻译
 
-[English](README.en.md) · [第一次使用](#第一次使用) · [系统兼容性](#数据与兼容性) · [开发故事](#我最想译好的是第-25-篇论文)
+**[下载插件 3.0.0](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-3.0.0.xpi)** · [各平台识别包与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0)
+
+[English](README.en.md) · [图文使用指南](docs/使用指南.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
 
 在 Zotero 10 和 11 里直接翻译科研 PDF，把译文或对照版保存为新附件。原始 PDF 保留。常用流程只需安装 XPI 并配置自己的翻译接口，无需额外的 Zotero 插件或常驻 PDF 转换服务。
 
@@ -8,7 +10,9 @@
 >
 > 一篇 74 页的论文，我和 GPT-6.3 Astra 为什么反复翻到第 8 页？
 
-**v3.0.0 首次公开发布筹备中。** 当前仓库提供中英文介绍与开发故事，安装包、源码及可选识别包尚未发布。
+![插件输出示例，左侧为英文样稿，右侧为中文译文，两侧共享原图表](preview/bilingual.png)
+
+*3.0.0 在隔离配置中导出的合成演示，使用自制图表和预设译文。可下载[双语 PDF 示例](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/demo-bilingual.pdf)查看实际效果。*
 
 ## 第一次使用
 
@@ -41,18 +45,24 @@
 
 | 系统与处理器 | 识别包标记 | 验证范围 |
 | --- | --- | --- |
-| Windows 10/11，Intel 或 AMD x64 | `windows-x64` | 需要 x86-64-v2。已在 Intel x64 上运行 Zotero 10 和 11，AMD 尚待实机验证 |
-| Windows 11，ARM64 | `windows-arm64` | 已检查程序架构和文件清单，待实机验证 |
-| macOS 14 起，Apple 芯片（ARM64） | `macos-arm64` | 已检查包内架构和依赖，尚未在 Apple 芯片 Mac 上实机验证 |
-| macOS 13.4 起，Intel | `macos-x64` | 已检查原生架构、依赖和系统最低版本，待实机验证 |
+| Windows 10/11，Intel 或 AMD x64 | [`windows-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-windows-x64-2.8.0.zip) | 需要 x86-64-v2。已在 Intel x64 上运行 Zotero 10 和 11，AMD 尚待实机验证 |
+| Windows 11，ARM64 | [`windows-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-windows-arm64-2.8.0.zip) | 已检查程序架构和文件清单，待实机验证 |
+| macOS 14 起，Apple 芯片（ARM64） | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | 已检查包内架构和依赖，尚未在 Apple 芯片 Mac 上实机验证 |
+| macOS 13.4 起，Intel | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | 已检查原生架构、依赖和系统最低版本，待实机验证 |
 
-Mac 识别包未经 Apple 开发者签名和公证。使用本地识别脚本前，请核对包的来源与校验值。
+Mac 包未经 Apple 开发者签名和公证。插件 XPI 为通用版。开发者可在独立测试配置中检查本机 PDF 导出，步骤见 [Windows 试用](tools/Windows试用.md) 和 [Apple 芯片 Mac 试用](tools/Mac试用.md)。
 
 翻译使用自己配置的服务。远程翻译会发送待译内容，额外模型校订会发送原文和初译。公式所在页上传默认关闭。对保密材料可使用本机模型配合本地校订，保持上传关闭。使用前请确认有权处理相关材料，重要公式、数值和单位请对照原件复核。
 
 本版采用手动安装与更新。使用通用包首次安装时需要自行配置服务。请勿同时启用两份本插件。
 
-项目原创部分保留作者权利，当前未指定开源许可证。
+## 文档
+
+- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
+- [部署本地识别](local-ai/portable/使用说明.md)提供解压路径、平台选择和命令行自检方法。
+- [构建、发布与验收](docs/发布与验收.md)包含从源码构建 XPI、测试和发布清单。源码不含论文、翻译数据、用户配置和模型权重。
+- [问题处理与发版检查](docs/维护流程.md)说明如何复现反馈、检查旧版本兼容性和回退。
+- [项目权利说明](RIGHTS.md)与[第三方组件说明](THIRD_PARTY.md)。项目原创部分保留作者权利，当前未指定开源许可证。
 
 本项目独立开发，未获 OpenAI 官方背书或赞助。Codex 和 GPT-6.3 Astra 用于协助开发。使用插件无需订阅 ChatGPT，翻译服务由你自行选择。
 
