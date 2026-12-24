@@ -254,6 +254,18 @@ test("MathTime control names are font specific and a recovered base precedes its
   assert.equal(tail[0].lineBreakAfter,false);
   assert.equal(tail[1].lineBreakAfter,true);
 });
+test("a numeric ratio needs coincident digits, a printed bar and nearby prose",()=>{
+  const g=mathChar, of=[g("o",1),{...g("f",5),spaceAfter:true}];
+  const pair=[{...g("2",11,103,5.5,3),lineBreakAfter:true},g("3",11,98,5.5,3)];
+  const row=[...of,...pair,g("a",16)];
+  const read=(chars,bars)=>L._test.inlineMath(chars,bars);
+  assert.equal(mathLines(read(row,[[11,102,14,"digit"]]))[0].text,"of 2∕3 a");
+  assert.equal(mathLines(read(row.slice(0,-1),[[11,102,14]]))[0].text,"of 2∕3");
+  assert.equal(read([g("=",5),...pair,g("J",14)],[[11,102,14]])[1].c,"2∕3");
+  for(const bars of [[],[[1,102,14]],[[11,95,14]],[[20,102,23]]])
+    assert.ok(!read(row,bars).some(t=>t.rule));
+  assert.ok(!read([g("K",7),...pair],[[11,102,14]]).some(t=>t.rule));
+});
 test("a short typeset fraction needs a bar, overlapping numerator and denominator, and adjacent prose",()=>{
   const g=mathChar,lead=[g("s",1),g("e",5),{...g("e",9),spaceAfter:true}];
   const formula=[g("σ",16),{...g("t",20,103,6),spaceAfter:true},{...g("=",27),spaceAfter:true},
@@ -316,7 +328,7 @@ test("doubly prefixed scientific subsets disambiguate primes, signs and ordinary
   const decode=(font,c,u=c)=>L._test.legacyGlyph({fontName:"DGMEOC+Ysrjfl"+font,c,u}).c;
   for(const [font,raw,printed] of [
     ["AdvP43B38B","em","εμ"],["AdvP414BFB","251","−=+"],["AdvP7DA6","90?","′″·"],
-    ["AdvP4C4E74","01ðÞ","′″()"],["AdvP4C4E51","=","/"],["AdvP44E6F4","u","°"],
+    ["AdvP4C4E74","001ðÞ","′′∞()"],["AdvP4C4E51","=","/"],["AdvP44E6F4","u","°"],
     ["AdvP3EAA99","ap","απ"],["AdvOT1ef757c0","e2510","e2510"]
   ])assert.equal([...raw].map(c=>decode(font,c)).join(""),printed);
   assert.equal(decode("AdvP414BFB","−","2"),"−");

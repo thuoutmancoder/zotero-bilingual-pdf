@@ -1,6 +1,6 @@
 # Bilingual PDF for Zotero
 
-**[Download the 3.0.0 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-3.0.0.xpi)** · [Recognition kits and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0)
+**[Download the 3.0.1 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/zotero-bilingual-pdf-3.0.1.xpi)** · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.1)
 
 [简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
 
@@ -16,7 +16,7 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 
 ## First translation
 
-1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-3.0.0.xpi`.
+1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-3.0.1.xpi`.
 2. In **Settings → Bilingual PDF**, follow Quick setup. Choose your provider and target language. Change the default `zh-CN` target if needed. Test the connection and select **Save and use**.
 3. Skip the optional recognition kit for a clean text PDF. Choose your output, then right-click the original PDF or its library item and select **Translate PDF**.
 
@@ -31,6 +31,14 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 | Read a two-column paper on a narrow screen | Single column, Paired columns or Columns side by side |
 | Save translated pages as well | Select Translation in addition to the comparison format |
 | Convert a paired attachment offline | Right-click and choose Export selected formats without translating |
+
+## What changed in 3.0.1?
+
+- A throttled batch waits before retrying. Papers using the same provider share the wait. If Zotero offers to reuse translated segments after a temporary failure, leave it open and retry the same attachment within an hour.
+- Author names, contact details and publisher notices stay in their original type. Author biographies after references can be translated as prose.
+- The reader now distinguishes more legacy encodings for °C, ε∞, μ′, μ″, reaction arrows and equation labels. It also handles more column breaks, subscripts and reference ranges such as [19–23].
+
+**Upgrading from 3.0.0**　Install the new XPI and keep your ONNX CPU 2.8.0 kit. To apply the fixes to a paper, translate the original PDF again. Existing attachments stay as they are.
 
 ## What changed in 3.0.0?
 
@@ -50,7 +58,7 @@ Built-in English OCR is included. For difficult layouts and equations, extract o
 | Apple silicon (ARM64), macOS 14+ | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
 | Intel Mac, macOS 13.4+ | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | Archive and platform checks. Hardware test pending. |
 
-The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
+The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
 
 ## Data and maintenance
 

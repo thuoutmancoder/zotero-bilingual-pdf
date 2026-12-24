@@ -1,12 +1,12 @@
 # Bilingual PDF for Zotero
 
-Version **3.0.0 for Zotero 10 and 11**. Translate an English research paper, keep its original PDF and save a searchable translation or a comparison copy. Start with the extension and a translation provider. An existing ONNX CPU 2.8.0 kit can stay in place.
+Version **3.0.1 for Zotero 10 and 11**. Translate an English research paper, keep its original PDF and save a searchable translation or a comparison copy. Start with the extension and a translation provider. An existing ONNX CPU 2.8.0 kit can stay in place.
 
 ## 1. Translate your first paper
 
 ![Quick setup starts with the provider and target language](images/en_setup.png)
 
-1. In Zotero, open **Tools → Plugins**. From the gear menu choose **Install Plugin From File** and select `zotero-bilingual-pdf-3.0.0.xpi`. Leave the XPI compressed. Enable one copy per profile.
+1. In Zotero, open **Tools → Plugins**. From the gear menu choose **Install Plugin From File** and select `zotero-bilingual-pdf-3.0.1.xpi`. Leave the XPI compressed. Enable one copy per profile.
 2. Open **Settings → Bilingual PDF**. Quick setup opens on first use. The interface follows Zotero. Source and target are separate settings. They start at `auto` and `zh-CN`. Change the target if you want another language.
 3. Choose the provider and enter its settings. **Test connection** sends a sample sentence and may use quota. **Save and use** advances to step two. See chapter 2 for provider details.
 4. For ordinary text PDFs, skip the optional recognition kit. Select **Next**, choose **Keep current settings** or a single format and finish. Use **Output files** below for multiple formats.
@@ -18,9 +18,9 @@ Version **3.0.0 for Zotero 10 and 11**. Translate an English research paper, kee
 
 | File | Use |
 | --- | --- |
-| `zotero-bilingual-pdf-3.0.0.xpi` | Extension, built-in English OCR, provider settings and PDF export |
+| `zotero-bilingual-pdf-3.0.1.xpi` | Extension, built-in English OCR, provider settings and PDF export |
 | Archive with `onnx` in its name | Optional CPU recognition kit for your platform |
-| `zotero-bilingual-pdf-3.0.0-source.zip` | Developer sources and tests |
+| `zotero-bilingual-pdf-3.0.1-source.zip` | Developer sources and tests |
 | `User-Guide.html` and `User-Guide.pdf` | Offline guide and bookmarked print copy |
 | `demo-bilingual.pdf` | Synthetic example with a fixed comparison layout |
 | `SHA256SUMS.txt` | Compare against a trusted release checksum before installation |
@@ -193,6 +193,10 @@ The panel shows active jobs and the last 12 finished jobs by number. Resetting c
 | No new attachment | Check the local source, disk space and library write permissions. |
 | Some bold text differs | Check installed fonts and the preview. A missing weight may use a fallback. |
 | Reporting a defect | Give versions, OS, architecture, mode, output format and page number. Use a small synthetic example or a redacted crop. |
+
+**Rate limits**　Papers on the same provider wait together. A batch can be retried up to five times. If the service asks for more than five minutes, wait for that interval before restarting.
+
+**Resume after a temporary failure**　If the message offers to reuse segments, keep Zotero open and retry the same source attachment within an hour. Keep the same provider and language settings. Recognition may run again. Only exact matches still in memory can be reused. Restarting Zotero or changing providers clears the cache.
 
 ## 10. Privacy and updates
 

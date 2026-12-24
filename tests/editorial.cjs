@@ -35,6 +35,118 @@ const once=result=>({translate:async()=>reply(result)});
 const {T,S,P,E}=environment();
 const edit=(en,zh,dict)=>S.edit(en,zh,dict).text;
 
+test("citations do not turn a formula index or a hydrate into a decimal measurement",()=>{
+  const source="The powder contains MnO<sub>2</sub>.<sup>19,21</sup> A signal at 14.8 GHz was recorded.";
+  const draft="粉末中含MnO<sub>2</sub>。<sup>19,21</sup>14.8 GHz处出现信号。";
+  const warn=(a,b)=>P.inspect(a,b).includes("quantity");
+  assert.ok(!warn(source,draft));
+  assert.ok(warn(source,draft.replace("14.8","14.7")));
+  assert.ok(!warn("We used FeCl<sub>3</sub>.6H<sub>2</sub>O.","使用FeCl<sub>3</sub>·6H<sub>2</sub>O。"));
+  assert.ok(!warn("The peak is at 0.5.<sup>4c,20,24</sup>","峰位于0.5<sup>4c,20,24</sup>。"));
+  assert.ok(warn("The minimum was −10 dB.","最小值为10 dB。"));
+  assert.ok(warn("The minimum was −10 dB.","取得了最小值。"));
+  assert.ok(!warn("The ratio was 2:1, 450 °C.","比例为2:1，450 °C。"));
+});
+test("a preserved caption number recovers its label only with source agreement",()=>{
+  const s="Fig. 7 EDS maps of the composites.";
+  assert.equal(edit(s,"7 复合材料的元素分布图。"),"图7 复合材料的元素分布图。");
+  assert.equal(edit(s,"8 复合材料的元素分布图。"),"8 复合材料的元素分布图。");
+  assert.equal(edit(s,"70 组结果。"),"70 组结果。");
+  assert.equal(edit("Table S5 Results of the test.","S5 结果。"),"表S5 结果。");
+  assert.equal(edit("Figure 7.2 in the report","7 组样品。"),"7 组样品。");
+});
+test("orbital numbers remain outside ion charges and measurements",()=>{
+  const en="Fe<sup>2+</sup> 2p<sub>3/2</sub> and C 1s spectra were recorded.";
+  const a=edit(en,"测得Fe<sup>2+</sup>2p<sub>3/2</sub>和C1s的谱。");
+  assert.match(a,/2\+<\/sup> 2p/);
+  assert.ok(!P.inspect(en,a).some(i=>i==="quantity" || i==="charge"));
+  assert.ok(P.inspect(en,a.replace("2+","3+")).includes("charge"));
+  assert.ok(P.inspect("The time was 1 s.","记录了持续时间。").includes("quantity"));
+  for(const c of ["25 °C","25 ° C","25 N","25 C"]){
+    assert.ok(P.inspect("At "+c+" 1s was required.","实验条件为"+c+"。").includes("quantity"),c);
+  }
+});
+test("a unit can be glued to an element by the translator but not to an unrelated sample name",()=>{
+  const en="We added 0.02 g of the Al<sub>2</sub>O<sub>3</sub> particles.";
+  const zh="加入0.02 gAl<sub>2</sub>O<sub>3</sub>颗粒。";
+  const t=edit(en,zh);
+  assert.match(t,/0\.02 g Al/);
+  assert.ok(!P.inspect(en,t).includes("quantity"));
+  assert.equal(edit("Label A3gAc.","试样编号为A3gAc。"),"试样编号为A3gAc。");
+  assert.ok(P.inspect("The two doses were 0.02 mol and 0.02 mol.","剂量为0.02 mol。").includes("quantity"));
+});
+test("paired quantities and a named impedance function have local evidence",()=>{
+  const s="The permeability and permittivity (μ″ and ε″) were measured.";
+  assert.ok(!P.inspect(s,"测量磁导率和介电常数（μ″和ε″）。").includes("source"));
+  assert.ok(P.inspect("The permeability (ε″) was measured.","测量磁导率（ε″）。").includes("source"));
+  const groups=[{text:"The threshold was |Δ| ≤ 0.5."}];
+  const f="The delta function method measures impedance.";
+  const t="采用delta函数方法测量阻抗。";
+  assert.match(edit(f,t,S.dictionary(groups)),/Δ 函数法/);
+  assert.equal(edit(f,t,S.dictionary([])),t);
+  assert.equal(edit(f,t,S.dictionary(groups,[["delta","德尔塔"]])),t);
+});
+
+test("modifier primes on measured components keep the right multiplicity and subscript",()=>{
+  const en="The ratio of μʹ to μʹʹ<sub>298K</sub> and ε<sub>r</sub>ʹ was measured.";
+  const zh="得到μʹ、μʹʹ<sub>298K</sub>和ε<sub>r</sub>ʹ，样品标记为Aʹ。";
+  const edited=edit(en,zh);
+  assert.match(edited,/μ′、μ″<sub>298K<\/sub>和ε<sub>r<\/sub>′/);
+  assert.ok(edited.includes("Aʹ"));
+});
+
+test("two printed primes around one lower index form a single double prime",()=>{
+  const en="Inspect εʹ<sub>p</sub>ʹ and μ′<sub>r</sub>′, then ɛʺ/ɛʹ.";
+  const zh="检查ε″<sub>p</sub>和μ″<sub>r</sub>，再检查ε″/ε′。";
+  const original="检查εʹ<sub>p</sub>ʹ和μ′<sub>r</sub>′，再检查ɛʺ/ɛʹ。";
+  assert.equal(edit(en,original),zh);
+  assert.ok(!P.inspect(en,zh).includes("prime"));
+  assert.ok(P.inspect(en,zh.replace("μ″","μ′")).includes("prime"));
+  assert.ok(P.inspect(en,zh.replace("ε″/","ε′/")).includes("prime"));
+});
+
+test("temperature repair needs the same unambiguous source number and unit",()=>{
+  const zh=edit("Heated at 350 °C, then at 582.5 ℃.","先加热到350 C，再加热到582.5C。");
+  assert.match(zh,/350\s*°C/);
+  assert.match(zh,/582\.5\s*°C/);
+  for(const [en,t]of [
+    ["A current of 2 C was used at 2 °C.","采用2 C的倍率。"],
+    ["A model 8510C instrument at 20 °C.","使用8510C仪器。"],
+    ["The value was 100 °C.","样品为A100C和10 C。"],
+    ["The specimen was heated to 800 K.","加热至800 C。"]]){
+    assert.doesNotMatch(edit(en,t),/°/);
+  }
+});
+
+test("compatible gateways can throttle a batch in a successful HTTP response",async()=>{
+  const {ctx,V}=environment();
+  let body,status=200;
+  ctx.Ci={nsIHttpChannel:{}};
+  const channel={QueryInterface(){return this;}};
+  class TestXHR{
+    constructor(){this.channel=channel;}
+    open(){} setRequestHeader(){}
+    getResponseHeader(k){return k==="Retry-After"?"20":null;}
+    send(){this.status=status;this.response=body;this.onload({});}
+  }
+  ctx.Zotero.getMainWindow=()=>({URL,XMLHttpRequest:TestXHR});
+  const config={url:"https://test.invalid/v1",model:"model",key:"test",from:"en",to:"zh-CN"};
+  const batch=()=>V._test.directBatch("openai",config,[{id:0,text:"One sample."},{id:1,text:"Another sample."}]);
+  for(const [s,data,expect] of [
+    [429,{error:{code:"insufficient_quota"}},402],
+    [200,{error:{type:"rate_limit_error",code:"tokens"}},429],
+    [200,{error:"too many requests"},429],
+    [200,{error:{type:"overloaded_error"}},503],
+    [200,{code:429},429],
+    [401,{error:{message:"auth test"}},401]]){
+    status=s;body=data;
+    const reply=await batch();
+    assert.equal(reply.status,expect);
+    assert.equal(reply.response.headers.get("Retry-After"),"20");
+    assert.equal(reply.result,"HTTP "+expect);
+  }
+});
+
 test("release runtime has only built-in translation providers and no competing reader hooks",async()=>{
   const {V,ctx}=environment();
   const files=fs.readdirSync(path.join(__dirname,"../src")).filter(f=>/\.(?:js|xhtml)$/.test(f));

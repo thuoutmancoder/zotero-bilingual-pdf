@@ -34,7 +34,7 @@ var FulltextBitmapMath=(()=>{
     // Recover baseline and size from the ink of descenders, x-height
     // letters, raised primes, and small capitals in a separate pass.
     const w=r-x,h=b-t;
-    const small=/^\d$/.test(c)?h<em*.55:/^[inruμ]$/.test(c)?h<em*(c==="i"?.56:.379):
+    const small=/^\d$/.test(c)?h<em*.55:/^[inruμgmsc]$/.test(c)?h<em*(/[ig]/.test(c)?.56:.379):
       /^[′″]$/.test(c) || c==="−" && w<.6*em;
     const size=small?.7*em:em;
     const tall=(c==="("||c===")") && h>em*1.3;
@@ -66,6 +66,18 @@ var FulltextBitmapMath=(()=>{
     if(tag.sort((a,b)=>a.x-b.x).map(g=>g.c).join("")!==eq.number ||
        (unit.length && !/^[a-zA-Z]{1,4}$/.test(unit.map(g=>g.c).join(""))))return;
     const art=bits.map(g=>measure(g,em)).sort((a,b)=>a.t-b.t || a.x-b.x);
+    // One typeface uses the decimal point mask again at the math
+    // axis for multiplication. Its height relative to the operands
+    // distinguishes the two even though the bitmap bytes are identical.
+    for(const g of art){
+      if(g.c!==".")continue;
+      const operand=h=>h.em===em && /^[A-Za-zα-ωΑ-Ω]$/u.test(h.c) &&
+        Math.abs(h.y-(g.t+g.b)/2-.25*em)<em*.09;
+      if(art.some(h=>operand(h) && h.r<=g.x && g.x-h.r<=em) &&
+         art.some(h=>operand(h) && h.x>=g.r && h.x-g.r<=em)){
+        g.c="·";g.y=(g.b+g.t)/2+.25*em;
+      }
+    }
     // Locate a real inter-line gap in the image masks. Keep both sides
     // of each fraction together even if the numerator is a single digit.
     const rows=[[]];let end=-Infinity;

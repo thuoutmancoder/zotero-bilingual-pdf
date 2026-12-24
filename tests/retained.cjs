@@ -63,6 +63,41 @@ test("selection changes verified symbol slots, leaving ordinary letters alone",(
   assert.equal(N.retainedGlyphs({text:"Lu,\u0308",size:8},letters),letters);
 });
 
+test("a mixed MacRoman and WinAnsi tag shares only unchanged digits and parentheses",async()=>{
+  const doc=await PDFDocument.create(),c=doc.context;
+  const reg=o=>c.register(c.obj(o));
+  const desc=reg({Type:"FontDescriptor",FontName:"ABCDEF+Roman"});
+  const font=(Encoding,FirstChar,width=500,FontDescriptor=desc)=>reg({
+    Type:"Font",Subtype:"Type1",FirstChar,LastChar:FirstChar,Widths:[width],Encoding,FontDescriptor});
+  const shared=(v,encoding="MacRomanEncoding",width,descriptor)=>{
+    const code=v.charCodeAt(0),w=font("WinAnsiEncoding",code),m=font(encoding,code,width,descriptor);
+    return N.sharedSlot(doc,new Set([w,m]),{c:v,code,x:10,r:15,k:1,em:10});
+  };
+  for(const a of "(0123456789)")assert.ok(shared(a));
+  assert.ok(!shared("x") && !shared("5","MacRomanEncoding",520));
+  assert.ok(!shared("5","StandardEncoding"));
+  assert.ok(!shared("5","MacRomanEncoding",500,reg({Type:"FontDescriptor"})));
+  assert.ok(!shared("5",reg({BaseEncoding:"WinAnsiEncoding",Differences:[53,"six"]})));
+});
+test("copied equation fonts need identical programs, encodings, widths and descriptors",async()=>{
+  const doc=await PDFDocument.create(),c=doc.context;
+  const reg=s=>c.register(c.obj(s));
+  function font({byte=17,width=560,ascent=750,code="plus",length=12}={}){
+    const file=c.register(c.stream(Uint8Array.of(9,8,byte,6),{Length1:length}));
+    const desc=reg({Type:"FontDescriptor",FontFile:file,Ascent:ascent,Flags:4,FontName:"ABCXYZ+Math"});
+    const enc=reg({Type:"Encoding",BaseEncoding:"MacRomanEncoding",Differences:[43,code]});
+    return reg({Type:"Font",Subtype:"Type1",BaseFont:"ABCXYZ+Math",FirstChar:43,LastChar:43,
+      Widths:[width],Encoding:enc,FontDescriptor:desc});
+  }
+  const a=font(),b=font();
+  const same=(...refs)=>N.identicalSubset(doc,new Set(refs))?.ref;
+  assert.equal(same(a,b),a);
+  for(const changed of [{byte:18},{width:555},{code:"minus"},{ascent:751},{length:13}]){
+    assert.equal(same(a,b,font(changed)),undefined);
+  }
+  assert.equal(same(a,reg({Subtype:"Type1"})),undefined);
+});
+
 test("variant fonts must agree on the width, descriptor and encoding",async()=>{
   const doc=await PDFDocument.create(),c=doc.context;
   function dict(o){return c.register(c.obj(o));}
@@ -84,8 +119,59 @@ test("variant fonts must agree on the width, descriptor and encoding",async()=>{
   assert.equal(use(first,lf,31,"ff"),undefined);
   const narrow=resource(e,500,desc,100);
   assert.equal(use(narrow,resource(e,500,desc,100),100,"d"),narrow);
+  const m=PDFName.of("MacRomanEncoding");
+  const mac=resource(m,500,desc,100);
+  assert.equal(use(narrow,mac,100,"d"),narrow);
+  assert.equal(use(narrow,mac,100,"a"),undefined);
+  assert.equal(use(narrow,resource(m,500,dict({}),100),100,"d"),undefined);
+  const dash=resource(m,500,desc,208);
+  assert.equal(use(first,dash,208,"–"),dash);
+  assert.equal(use(resource(w,500,desc,208),dash,208,"–"),undefined);
+  assert.equal(use(first,dash,208,"—"),undefined);
+  const lig=resource(m,500,desc,222);
+  assert.equal(use(resource(w,400,desc,222),lig,222,"ﬁ"),lig);
 });
 
+test("numeric Type 3 affiliation indices require a unique matrix, slot, program and width",async()=>{
+  const doc=await PDFDocument.create(),c=doc.context,p=doc.addPage();
+  const reg=o=>c.register(c.obj(o)),mask=c.register(c.stream("q Q"));
+  const font=(factor,code=49,id="49")=>reg({Type:"Font",Subtype:"Type3",
+    FontMatrix:[factor,0,0,factor,0,0],FirstChar:code,Widths:[26],
+    Encoding:{Differences:[code,id]},CharProcs:{[id]:mask}});
+  const one=font(.02);
+  const slots=other=>{
+    p.node.set(PDFName.of("Resources"),c.obj({Font:{A:one,B:other}}));
+    return N.affiliationSlots(p);
+  };
+  const keys=slots(font(.03));
+  assert.equal(keys.get("49/0.02/26")?.ref,one);
+  assert.ok(!keys.get("49/0.02/25"));
+  assert.ok(!slots(font(.02)).get("49/0.02/26"));
+  assert.ok(!slots(font(.02,50,"glyph")).get("50/0.02/26"));
+  assert.ok(!slots(font(.02,97,"97")).get("97/0.02/26"));
+});
+test("a Form cover can retain a fully embedded CID face only with a unique exact name",async()=>{
+  const doc=await PDFDocument.create(),p=doc.addPage(),c=doc.context;
+  const reg=o=>c.register(c.obj(o)),raw=c.register(c.stream("program"));
+  const font=(options={})=>reg({Type:"Font",Subtype:"Type0",Encoding:"Identity-H",BaseFont:"CoverFace",
+    ToUnicode:raw,DescendantFonts:[{FontDescriptor:{FontFile2:raw}}],...options});
+  const first=font();
+  const check=(inner,outer={})=>{
+    const form=c.register(c.stream("q Q",{Subtype:"Form",Resources:{Font:inner}}));
+    p.node.set(PDFName.of("Resources"),c.obj({Font:outer,XObject:{Cover:form}}));
+    const names=new Map(),subsets=N.formFaces(p,new Map(),names);
+    assert.ok(!subsets.has("CoverFace"));
+    assert.ok(!names.has("coverface"));
+    return names.get("CoverFace")?.ref;
+  };
+  assert.equal(check({A:first}),first);
+  assert.equal(check({A:first,B:first}),first);
+  assert.equal(check({A:first,B:font()}),undefined);
+  assert.equal(check({A:first},{B:font()}),undefined);
+  assert.equal(check({A:font({ToUnicode:null})}),undefined);
+  assert.equal(check({A:font({Encoding:"Identity-V"})}),undefined);
+  assert.equal(check({A:font({DescendantFonts:[{}]})}),undefined);
+});
 test("a descendant subset name resolves only through its own Identity-H parent",async()=>{
   const d=await PDFDocument.create(),p=d.addPage([275,345]),c=d.context;
   const alias="PQRZJD+AbcdefTghjyuTest";
@@ -174,6 +260,18 @@ test("a prime after a material variable does not remap a prose apostrophe",()=>{
   const out=N.retainedGlyphs({text:"A’s μ″",size:8},rec);
   assert.equal(out.map(g=>g.as||g.txt).join(""),"A’sμ′′");
   assert.ok(!N.retainedGlyphs({text:"A’s μ′",size:8},rec));
+});
+test("a one-bit byline number must match the isolated superscript before the institution",()=>{
+  const {affiliationMark}=ctx.FulltextTableArt._test;
+  const g={c:"2",x:20,t:70,r:23,b:74};
+  const row={size:9,rect:[20,70,140,80],identifier:true,bitmapRects:[[20,70,23,74]],
+    glyphBoxes:[["2",20,70,23,74],...[..."School"].map((s,i)=>[s,24+4*i,72,28+4*i,80])]};
+  assert.ok(affiliationMark(g,row));
+  assert.ok(!affiliationMark({...g,c:"3"},row));
+  assert.ok(!affiliationMark({...g,t:72},row));
+  assert.ok(!affiliationMark(g,{...row,identifier:false}));
+  assert.ok(!affiliationMark(g,{...row,bitmapRects:[]}));
+  assert.ok(!affiliationMark(g,{...row,tableCell:true}));
 });
 test("only paired table brackets and geometrically aligned accents become vector glyphs",()=>{
   const A=ctx.FulltextTableArt._test;

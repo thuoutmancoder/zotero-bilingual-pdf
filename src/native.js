@@ -50,7 +50,7 @@ var FulltextNative = (() => {
   }
   // Only resolve an embedded form's font if its entire subset name is
   // unique on this page. A bare family name is not an encoding.
-  function formFaces(source,variants) {
+  function formFaces(source,variants,identityForms) {
     const name=PDFLib.PDFName.of, seen=new Set(), byName=new Map();
     function visit(res,depth) {
       if(!res || seen.has(res))return;
@@ -59,7 +59,26 @@ var FulltextNative = (() => {
       for(const [key,ref] of res.lookup(name("Font"))?.entries()||[]){
         const dict=res.lookup(name("Font")).lookup(key);
         const font=dict.lookup(name("BaseFont"))?.decodeText?.();
-        if(!font || !hasSubsetTag(font))continue;
+        if(!font)continue;
+        if(!hasSubsetTag(font)){
+          // A cover sheet may be a single Form with fully embedded
+          // CID fonts. Only allow exact, unique, non-aliased names in
+          // the Form, and only in the retained identifier path.
+          if(identityForms){
+            const has=identityForms.has(font);
+            const accept=depth>0 && ref instanceof PDFLib.PDFRef &&
+              String(dict.get(name("Subtype")))==="/Type0" &&
+              String(dict.get(name("Encoding")))==="/Identity-H" &&
+              dict.get(name("ToUnicode")) instanceof PDFLib.PDFRef &&
+              (!has || String(identityForms.get(font)?.ref)===String(ref));
+            const children=accept && dict.lookup(name("DescendantFonts"));
+            const child=children?.size?.()===1 && children.lookup(0);
+            const desc=child && child.lookup(name("FontDescriptor"));
+            identityForms.set(font,desc && ["FontFile2","FontFile3"].some(k=>desc.get(name(k)) instanceof PDFLib.PDFRef) ?
+              {ref,wide:true} : null);
+          }
+          continue;
+        }
         const type=String(dict.get(name("Subtype")));
         const wide=type==="/Type0";
         const ok=ref instanceof PDFLib.PDFRef && /^(?:\/TrueType|\/Type1|\/Type0|\/MMType1)$/.test(type) &&
@@ -88,8 +107,40 @@ var FulltextNative = (() => {
         if(String(dict?.get(name("Subtype")))==="/Form")visit(dict.lookup(name("Resources")),depth+1);
       }
     }
-    try {visit(source.node.Resources(),0);} catch {byName.clear();}
+    try {visit(source.node.Resources(),0);} catch {byName.clear();identityForms?.clear();variants?.clear();}
     return byName;
+  }
+  // In legacy TeX bylines an affiliation index or its separator can
+  // come from a separate bitmap font. The renderer calls all of these
+  // fonts "Type3". Bind only a unique matching program, never a bare
+  // name or a code inferred from the surrounding author's spelling.
+  function affiliationSlots(source) {
+    const slots=new Map(),name=PDFLib.PDFName.of;
+    try {
+      const fonts=source.node.Resources()?.lookup(name("Font"));
+      for(const [key,ref]of fonts?.entries()||[]){
+        const font=fonts.lookup(key);
+        if(String(font?.get(name("Subtype")))!=="/Type3")continue;
+        if(!(ref instanceof PDFLib.PDFRef))return new Map();
+        const fm=font.lookup(name("FontMatrix")).asArray().map(n=>n.asNumber());
+        if(fm.length!==6 || !(fm[0]>0) || fm[0]!==fm[3] || fm[1] || fm[2] || fm[4] || fm[5])continue;
+        const procs=font.lookup(name("CharProcs"));
+        const first=font.lookup(name("FirstChar")).asNumber(), widths=font.lookup(name("Widths"));
+        const diff=font.lookup(name("Encoding")).lookup(name("Differences")).asArray();
+        const face={ref,wide:false,affiliation:true};
+        let code=-1;
+        for(const entry of diff){
+          if(entry instanceof PDFLib.PDFNumber){code=entry.asNumber();continue;}
+          if(code<0)return new Map();
+          const k=code++,i=k-first;
+          if(!((k>=48 && k<=57) || k===44 || k===59) || i<0 || i>=widths.size())continue;
+          const id=[k,fm[0],widths.lookup(i).asNumber()].join("/");
+          slots.set(id,!slots.has(id) && String(entry)==="/"+k &&
+            procs.get(entry) instanceof PDFLib.PDFRef ? face : null);
+        }
+      }
+    }catch{return new Map();}
+    return slots;
   }
   const fmt=n=>Number(n.toFixed(5)).toString();
   // A recovered PDF text layer needs its own ToUnicode mapping. Mutating
@@ -148,7 +199,8 @@ var FulltextNative = (() => {
   // Some files reference one subset with several encodings. Never
   // choose one by name alone. A slot is interchangeable only when every
   // candidate uses the same font program, width and unmodified WinAnsi
-  // assignment for this particular ASCII character.
+  // assignment for this particular ASCII character. A display number
+  // can also use the same digit and parenthesis slots in MacRoman.
   function sharedSlot(doc,variants,g) {
     if(!variants || variants.size<2 || variants.size>12 || g.code<33 ||
        g.code>126 || g.code!==g.c.charCodeAt(0))return;
@@ -168,7 +220,8 @@ var FulltextNative = (() => {
             if(item instanceof PDFLib.PDFNumber)slot=item.asNumber();
             else if(slot<0 || slot++===g.code)return;
           }
-        }else if(String(encoding)!=="/WinAnsiEncoding")return;
+        }else if(String(encoding)!=="/WinAnsiEncoding" &&
+            !(String(encoding)==="/MacRomanEncoding" && /^[()0-9]$/.test(g.c)))return;
         const index=g.code-d.lookup(name("FirstChar")).asNumber();
         const width=d.lookup(name("Widths")).lookup(index).asNumber();
         if(!(width>0 && Math.abs(g.r-g.x-g.k*g.em*width/1000)<.025))return;
@@ -181,13 +234,14 @@ var FulltextNative = (() => {
   // A duplicate resource name is safe only for identical font programs,
   // metrics and encodings, or a uniquely identified named character.
   const ansiMarks=new Map([[145,"‘"],[146,"’"],[147,"“"],[148,"”"],[150,"–"],[151,"—"]]);
+  const macMarks=new Map([[208,"–"],[209,"—"],[210,"“"],[211,"”"],[212,"‘"],[213,"’"],[222,"fi"],[223,"fl"]]);
   const namedLigatures=new Map([["/fi","fi"],["/fl","fl"]]);
   function retainedSlot(doc,variants,code,text,advance) {
     if(!variants || variants.size<2 || variants.size>12 || code<0 || code>255 ||
        !text || !(advance>0) || !Number.isFinite(advance))return;
     const name=PDFLib.PDFName.of;
     let descriptor,encoding,first,identical=true,eligible=0;
-    const expected=ansiMarks.get(code),explicit=[];
+    const explicit=[];
     try {
       for(const ref of variants.values()) {
         const f=doc.context.lookup(ref),desc=f.get(name("FontDescriptor"));
@@ -218,12 +272,55 @@ var FulltextNative = (() => {
           }
         }
         if(id && namedLigatures.get(id)===text.normalize("NFKC"))explicit.push(ref);
-        if(!id && String(base)==="/WinAnsiEncoding" && expected===text)explicit.push(ref);
+        if(!id && (String(base)==="/WinAnsiEncoding" || String(base)==="/MacRomanEncoding")){
+          const marks=String(base)==="/WinAnsiEncoding"?ansiMarks:macMarks;
+          const expected=code>=33 && code<=126 ? String.fromCharCode(code) : marks.get(code);
+          if(expected && expected===text.normalize("NFKC"))explicit.push(ref);
+        }
         first??=ref;
       }
     } catch {return;}
     if(first && identical)return {ref:first,wide:false};
     if(eligible && explicit.length===eligible)return {ref:explicit[0],wide:false};
+  }
+
+  // Separate equation forms may each embed their own byte-for-byte
+  // copy of a Type 1 subset. Prove equivalence without decompressing a
+  // program, trusting its name, or applying this to ordinary page text.
+  function identicalSubset(doc,variants) {
+    if(!variants || variants.size<2 || variants.size>12)return;
+    const {PDFName,PDFNumber,PDFArray,PDFDict,PDFRawStream,PDFRef}=PDFLib;
+    const name=PDFName.of;
+    const simple=v=>v instanceof PDFName || v instanceof PDFNumber || v instanceof PDFRef;
+    function fields(d,omit=[]){
+      if(!(d instanceof PDFDict) || d.keys().length>32)return;
+      const list=[];
+      for(const [key,value] of d.entries()){
+        if(omit.includes(key))continue;
+        if(!simple(value) && !(value instanceof PDFArray && value.size()<=512 &&
+            value.asArray().every(simple)))return;
+        list.push([String(key),String(value)]);
+      }
+      return JSON.stringify(list);
+    }
+    let first;
+    try{
+      for(const ref of variants.values()){
+        const d=doc.context.lookup(ref);
+        if(String(d.get(name("Subtype")))!=="/Type1")return;
+        const desc=d.lookup(name("FontDescriptor")),enc=d.lookup(name("Encoding"));
+        const file=desc.lookup(name("FontFile"));
+        if(!(file instanceof PDFRawStream) || file.getContentsSize()>131072)return;
+        const bytes=file.getContents();
+        const keys=[fields(d,[name("FontDescriptor"),name("Encoding")]),fields(desc,[name("FontFile")]),
+          enc instanceof PDFName?String(enc):fields(enc),fields(file.dict)];
+        if(!bytes.length || !keys.every(Boolean))return;
+        if(first && (keys.some((v,i)=>v!==first.keys[i]) || bytes.length!==first.bytes.length ||
+            !bytes.every((b,i)=>b===first.bytes[i])))return;
+        first??={keys,bytes,ref};
+      }
+    }catch{return;}
+    return first && {ref:first.ref,wide:false};
   }
 
   function prepareDisplays(doc,source,layout) {
@@ -236,11 +333,17 @@ var FulltextNative = (() => {
     let direct, nested;
     const variants=new Map();
     try {direct=faceMap(source); nested=formFaces(source,variants);}catch{return entries;}
+    const checked=new Set();
     for(const band of bands) {
       const {impression}=band;
       const records=[],fonts=new Map(),bars=new Map();
       let failed=false;
       for(const g of impression.glyphs) {
+        if(nested.get(g.face)===null && !checked.has(g.face)){
+          checked.add(g.face);
+          const same=identicalSubset(doc,variants.get(g.face));
+          if(same)nested.set(g.face,same);
+        }
         const face=hasSubsetTag(g.face)?
           (nested.get(g.face) || nested.has(g.face) && sharedSlot(doc,variants.get(g.face),g)):
           resolveFace(direct,g.face);
@@ -299,7 +402,12 @@ var FulltextNative = (() => {
             prevColor=g.color;
             stream.push(g.color?g.color.slice(1).match(/../g).map(v=>fmt(parseInt(v,16)/255)).join(" ")+" rg":"0 g");
           }
-          stream.push(fmt(g.k??1)+" 0 0 -1 "+fmt(g.x)+" "+fmt(g.y)+" Tm <"+slot+"> Tj");
+          if(g.clip){
+            const [x,y,r,b]=g.clip;
+            stream.push("ET q "+[x,y,r-x,b-y].map(fmt).join(" ")+" re W n BT");
+          }
+          stream.push(fmt(g.k??1)+" 0 "+fmt(g.shear||0)+" -1 "+fmt(g.x)+" "+fmt(g.y)+" Tm <"+slot+"> Tj");
+          if(g.clip)stream.push("ET Q BT");
         }
         stream.push("ET EMC Q","");
         page.node.addContentStream(doc.context.register(doc.context.flateStream(stream.join("\n"))));
@@ -398,7 +506,7 @@ var FulltextNative = (() => {
     const text=plain(line.text),glyphs=records.slice().sort((a,b)=>a.x-b.x);
     const source=records.map(g=>g.txt).join("");
     const painted=glyphs.map(g=>g.txt).join("");
-    if(/[\p{M}ˇˆ˙¨´]/u.test(source)){
+    if(/[\p{M}ˇˆ˙¨´˚]/u.test(source)){
       // A combining accent is often printed to the left of the base's
       // origin or the following comma. Do not reorder these operators.
       const parts=s=>{
@@ -407,12 +515,52 @@ var FulltextNative = (() => {
       };
       const [a,marks]=parts(source),[b,expected]=parts(text);
       if(a===b && marks===expected && records.every((g,i)=>!i || g.x>=records[i-1].x-line.size*.85)){
-        if(!/[¨´]/u.test(source) || !/\p{M}/u.test(line.text))return records;
-        return records.map((g,i)=>i && /^[¨´]$/u.test(g.txt) && /^\p{L}$/u.test(records[i-1].txt) ?
-          {...g,as:g.txt==="¨"?"\u0308":"\u0301"} : g);
+        if(!/[¨´˚]/u.test(source) || !/\p{M}/u.test(line.text.normalize("NFD")))return records;
+        const accents={"¨":"\u0308","´":"\u0301","˚":"\u030a"};
+        return records.map((g,i)=>i && Object.hasOwn(accents,g.txt) && /^\p{L}$/u.test(records[i-1].txt) ?
+          {...g,as:accents[g.txt]} : g);
       }
     }
     if(plain(painted)===text)return glyphs;
+    // A clipped caption below a table can just graze the last row.
+    // Use its vertical separation only if the cell is otherwise an
+    // exact match, including each independently observed glyph origin.
+    if(line.tableCell && line.rect && line.size>0 && line.glyphBoxes?.length>=3 &&
+        records.length>line.glyphBoxes.length){
+      const bottom=line.rect[3];
+      const cell=glyphs.filter(g=>g.baseline<=bottom);
+      if(cell.length===line.glyphBoxes.length && plain(cell.map(g=>g.txt).join(""))===text &&
+          cell.every((g,i)=>g.family===cell[0].family &&
+            Math.abs(g.baseline-cell[0].baseline)<.1 &&
+            g.baseline>line.rect[1]+line.size*.4 && g.baseline<bottom-line.size*.1 &&
+            g.txt===line.glyphBoxes[i][0] && Math.abs(g.x-line.glyphBoxes[i][1])<.2) &&
+          glyphs.every(g=>g.baseline<=bottom ||
+            g.baseline>bottom+line.size*.22 && g.family!==cell[0].family))return cell;
+    }
+    // Match the complete independently extracted line before replaying
+    // a legacy symbol (range dash, dagger, plus sign or ligature). Keep
+    // the original font and glyph code. Only its copied Unicode changes.
+    if(typeof PDFLayout!=="undefined" && PDFLayout.legacyGlyph){
+      const corrected=glyphs.map(g=>{
+        const c=g.hint || (g.txt==="◦" && stripSubset(g.family)==="MTSY" ? "°" :
+          PDFLayout.legacyGlyph({fontName:g.family,c:g.txt}).c);
+        return c===g.txt || !c ? g : {...g,as:c};
+      });
+      if(plain(corrected.map(g=>g.as||g.txt).join(""))===text)return corrected;
+      // The reader can drop a control-coded asterisk between two
+      // affiliation marks. It must be printed in the exact named slot
+      // and the rest of the independently read byline must match.
+      if(line.identifier && /<sup>[^<]*,<\/sup>\s*,/.test(line.text) &&
+         line.glyphBoxes?.length+1===corrected.length){
+        const k=corrected.findIndex(g=>g.hint==="*" && stripSubset(g.family)==="AdvMacms" &&
+          /^[\x01-\x1f]$/.test(g.txt));
+        if(k>0 && corrected[k-1].txt==="," && corrected[k+1]?.txt===","){
+          const others=corrected.filter((_,i)=>i!==k);
+          if(others.every((g,i)=>Math.abs(g.x-line.glyphBoxes[i][1])<.6) &&
+              plain(others.map(g=>g.as||g.txt).join(""))===text)return corrected;
+        }
+      }
+    }
     // An apostrophe printed immediately after a Greek quantity may be
     // one of two separate prime strokes. Require an exact normalized
     // match against the independent reading layer, including both slots.
@@ -555,7 +703,8 @@ var FulltextNative = (() => {
     const kept=[];
     const areas=nativeDisplays(layout,covered);
     const stats={eligible:areas.length,replayed:0};
-    let fail=false,nested,bitmap;
+    let fail=false,nested,bitmap,markers;
+    const identityForms=new Map();
     function bitmapFace(){
       // Only use one unambiguous Type 3 resource whose charproc was
       // identified by the same bitmap decoder as the reading layer.
@@ -569,12 +718,22 @@ var FulltextNative = (() => {
       const codes=refs.size===1 && ref instanceof PDFLib.PDFRef && PDFLayout.type3Codes(source);
       return bitmap=codes?.size ? {ref,codes,wide:false} : null;
     }
-    const variants=new Map(),common=new Map();
+    const variants=new Map(),common=new Map(),slotNames=new Map();
+    function retainedHint(face,font,code,text) {
+      if(face.wide || face.codes || !source.doc || !PDFLayout.subsetUnicode ||
+           !/^(?:Adv(?:Macms|MacMthSyN|P4C4E74|P4C4E46|PSSym|T377|TTR)|MathematicalPi-(?:One|Three)|Universal-(?:GreekwithMathPi|NewswithCommPi))$/.test(stripSubset(font)))return;
+      if(!slotNames.has(face.ref)){
+        const dict=source.doc.context.lookup(face.ref);
+        slotNames.set(face.ref,PDFLayout.subsetUnicode(dict,true));
+      }
+      const ch=slotNames.get(face.ref)?.get(code);
+      if(ch && ch!==text)return ch;
+    }
     // For repeated Type 1 names resolve only encoding-invariant slots.
     // A page may legitimately use two incompatible subsets of a font.
     function alternate(font,code,unicode,advance){
       if(!hasSubsetTag(font.name) || !source.doc || !Number.isInteger(code))return;
-      nested??=formFaces(source,variants);
+      nested??=formFaces(source,variants,identityForms);
       if(!variants.has(font.name))return;
       const key=font.name+"\0"+code+"\0"+unicode+"\0"+advance;
       if(!common.has(key)){
@@ -592,8 +751,10 @@ var FulltextNative = (() => {
         const eligible=!gfx.groupLevel && !f.vertical && st.textRenderingMode===0 &&
           st.fontDirection===1 && st.fillAlpha>=.99 && /^#[\da-f]{6}$/i.test(st.fillColor);
         const direct=eligible && (!inForm && f.isType3Font ? bitmapFace() :
-          inForm ? (nested??=formFaces(source,variants)).get(f.name) : resolveFace(faces,f.name));
-        if(!direct && !areas.length && !(eligible && hasSubsetTag(f.name)))return;
+          inForm ? (nested??=formFaces(source,variants,identityForms)).get(f.name) : resolveFace(faces,f.name));
+        const embedded=eligible && inForm && !direct && identityForms.get(f.name);
+        const marker=eligible && !inForm && f.isType3Font && !direct;
+        if(!direct && !areas.length && !embedded && !marker && !(eligible && hasSubsetTag(f.name)))return;
         const {multiply,inverse,point}=math;
         const m=gfx.ctx.getTransform();
         // PDF.js uses null for an identity text matrix before the first
@@ -627,7 +788,12 @@ var FulltextNative = (() => {
           const contains=({line:{rect:[l,t,r,b]}})=>x>=l-.65 && x<r+.1 && mid>=t-.4 && mid<=b+.4;
           const row=candidates?.find(r=>!badges.has(r.line) && contains(r)) || candidates?.find(contains);
           if(!row && !area)continue;
-          const face=direct || eligible && alternate(f,g.originalCharCode,g.unicode||"",g.width*st.fontMatrix[0]);
+          let face=direct || eligible && alternate(f,g.originalCharCode,g.unicode||"",g.width*st.fontMatrix[0]);
+          if(!face && !area && row?.line.identifier && !row.display){
+            if(embedded)face=embedded;
+            else if(marker && /^[0-9,;]$/.test(g.unicode) && g.originalCharCode===g.unicode.charCodeAt(0))
+              face=(markers??=affiliationSlots(source)).get([g.originalCharCode,st.fontMatrix[0],g.width].join("/"));
+          }
           if(!face || !Number.isInteger(g.originalCharCode) || g.originalCharCode<0 ||
              g.originalCharCode>(face.wide?65535:255)){
             if(area)area.unsafe=true;
@@ -638,14 +804,21 @@ var FulltextNative = (() => {
             if(area)area.unsafe=true;
             continue;
           }
-          const txt=face.codes ? face.codes.get(g.originalCharCode) :
-            PDFLayout.texMinus(f.name,g.originalCharCode) ? "−" : g.unicode;
+          // Supply only the verified slot's copy text. A cloned ToUnicode
+          // map preserves the original subset, glyph and advance in tables.
+          const ligature=!face.codes && !face.wide && PDFLayout.legacyBodySlot?.(
+            f.name,g.originalCharCode,g.width*st.fontMatrix[0]);
+          const txt=face.codes ? face.codes.get(g.originalCharCode) : ligature ||
+            (PDFLayout.texMinus(f.name,g.originalCharCode) ? "−" : g.unicode);
           if(face.codes && (!row?.line.tableCell || !txt))continue;
           const record={x,face,txt,family:f.name,size:fmt(st.fontSize),color,
             tm:mat.map(fmt).join(" "),code:g.originalCharCode.toString(16).padStart(face.wide?4:2,"0")};
-          if(face.codes)record.as=txt;
+          if(face.codes || ligature || face.affiliation)record.as=txt;
+          else if(row)record.hint=retainedHint(face,f.name,g.originalCharCode,txt);
+          if(row?.line.tableCell)record.baseline=y;
           if(area)area.glyphs.push({...record,mid,h,advance:step*view[0]*st.textHScale});
-          if(row && txt?.trim() && !/[\uFFFD\uE000-\uF8FF]/.test(txt))row.glyphs.push(record);
+          if(row && txt?.trim() && (!/[\uFFFD\uE000-\uF8FF]/.test(txt) ||
+              PDFLayout.legacyGlyph && PDFLayout.legacyGlyph({fontName:f.name,c:txt}).c!==txt))row.glyphs.push(record);
         }
       } catch {fail=true;}
     }
@@ -779,6 +952,6 @@ var FulltextNative = (() => {
     stream.push("ET Q");
     page.node.addContentStream(doc.context.register(doc.context.flateStream(stream.join("\n")+"\n")));
   }
-  return {plan,prepareDisplays,writeLabels,_test:{isFolio,retainedGlyphs,retainedSlot,sharedSlot,faceMap,formFaces,resolveFace,hasSubsetTag,cleanName,stripSubset,nativeDisplays,canReplay,inkEdges}};
+  return {plan,prepareDisplays,writeLabels,_test:{isFolio,retainedGlyphs,retainedSlot,sharedSlot,identicalSubset,faceMap,formFaces,affiliationSlots,resolveFace,hasSubsetTag,cleanName,stripSubset,nativeDisplays,canReplay,inkEdges}};
 })();
 

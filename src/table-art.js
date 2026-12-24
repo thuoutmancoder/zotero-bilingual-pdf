@@ -45,15 +45,33 @@ var FulltextTableArt=(()=>{
     }
     if(dark>=2 && dark<w*h*.72)return [x+1,y+1,w-2,h-2];
   }
+  // Some affiliation numbers are isolated one-bit images. Keep the
+  // original mask as a selectable glyph, so the adjacent institution
+  // can keep its own font. Do not interpret decorative images as text.
+  function affiliationMark(g,line) {
+    const first=line.glyphBoxes?.[0];
+    return line.identifier && !line.tableCell && line.bitmapRects?.length===1 &&
+      first?.[0]===g.c && line.glyphBoxes.length>5 && g.b-g.t<line.size*.78 &&
+      g.b<=line.rect[1]+line.size*.72 && g.r<=line.glyphBoxes[1][1]+.15 &&
+      match(g,line,[])==="slot";
+  }
   function prepare(doc,layout,rows,clean,scale,cmap){
-    const shapes=layout.mathInk?.tableGlyphs;
+    const shapes=[...(layout.mathInk?.tableGlyphs||[])];
+    if(rows.some(({line})=>line.identifier && line.bitmapRects?.length===1)){
+      for(const [c,x,t,r,b,mask]of layout.mathInk?.bitmaps||[]){
+        if(!mask || !/^\d$/.test(c))continue;
+        const g={c,x,t,r,b,mask};
+        if(rows.some(({line})=>affiliationMark(g,line)))shapes.push(g);
+      }
+    }
     const result=new Map();
     if(!shapes?.length || shapes.length>120 || !layout.transform?.every(Number.isFinite))return result;
     const [a,b,c,d,e,f]=layout.transform,det=a*d-b*c;
     if(Math.abs(det)<1e-7)return result;
     const symbols=[],items=[];
     for(const g of shapes){
-      const near=rows.filter(({line,display})=>!display && line.tableCell && !line.ocr &&
+      const near=rows.filter(({line,display})=>!display && !line.ocr &&
+        (g.mask?affiliationMark(g,line):line.tableCell) &&
         line.rect[0]-9<=g.x && line.rect[2]+9>=g.r && line.rect[1]-3<=g.t && line.rect[3]+3>=g.b);
       const hits=near.map(({line})=>({line,kind:match(g,line,shapes)})).filter(v=>v.kind);
       if(hits.length!==1)continue;
@@ -63,7 +81,7 @@ var FulltextTableArt=(()=>{
       // Never clear a stroke that another identified symbol uses.
       if(shapes.some(o=>o!==g && Math.min(g.r,o.r)-Math.max(g.x,o.x)>-.15 &&
           Math.min(g.b,o.b)-Math.max(g.t,o.t)>-.15))continue;
-      const em=line.size,x=g.x,y=kind==="accent"?g.b+em*.73:g.b-(kind==="pair"?em*.18:0);
+      const em=g.mask?(g.b-g.t)*1.35:line.size,x=g.x,y=kind==="accent"?g.b+em*.73:g.b-(kind==="pair"?em*.18:0);
       symbols.push({...g,em,y,advance:g.r-x,parts:[g]});
       items.push({line,kind,bounds,x,em,txt:g.c,
         tm:[d/det,-b/det,c/det,-a/det,(d*(x-e)-c*(y-f))/det,(a*(y-f)-b*(x-e))/det].map(fmt).join(" ")});
@@ -85,5 +103,5 @@ var FulltextTableArt=(()=>{
     }
     return result;
   }
-  return {prepare,_test:{match,isolated}};
+  return {prepare,_test:{match,isolated,affiliationMark}};
 })();

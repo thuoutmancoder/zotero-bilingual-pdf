@@ -72,6 +72,11 @@ var FulltextText = (() => {
     return parts.map(({ text, kind }) => kind ? "<" + kind + ">" + text + "</" + kind + ">" : text).join("");
   }
 
+  // Proportional print fonts can shape the fraction slash with alternate
+  // digits that have no copyable Unicode mapping. Keep the character
+  // count stable for links, including saved translations and glossary text.
+  const copyableFractions=s=>s.replace(/(\d)⁄(?=\d)/gu,"$1/");
+
   // Keep both layout measurement and printing on the same run boundaries.
   // Never add font markup to provider requests, formula masks or stored text.
   function* renderedRuns(value) {
@@ -207,8 +212,15 @@ var FulltextText = (() => {
     const parts = formulaParts(value);
     for (let i = 1; i < parts.length; i++) {
       const part = parts[i], prev = parts[i-1];
-      if (prev.math || !part.math || !/^<sup>(?:\[[\d,\s–—−-]+\]|[\d,\s–—−-]+)<\/sup>$/u.test(part.text)) continue;
-      const tail = prev.text.match(/\p{Script=Han}\s*$/u)?.[0];
+      if (prev.math || !part.math) continue;
+      let tail;
+      if (/^<sup>(?:\[[\d,\s–—−-]+\]|[\d,\s–—−-]+)<\/sup>$/u.test(part.text)) {
+        tail = prev.text.match(/\p{Script=Han}\s*$/u)?.[0];
+      } else if (/^[α-ωΑ-Ω]/u.test(part.text)) {
+        // Avoid stranding the name of a function at the end of a line,
+        // e.g. tan followed by the entire loss-tangent ratio on the next.
+        tail = prev.text.match(/(?<![A-Za-z])(?:arcsin|arccos|arctan|sin|cos|tan|sinh|cosh|tanh|ln|log)[ \t\u00a0]+$/u)?.[0];
+      }
       if (tail) {
         prev.text = prev.text.slice(0,-tail.length);
         part.text = tail + part.text;
@@ -375,7 +387,8 @@ var FulltextText = (() => {
   // Font choice, script positioning and emphasis share boundaries in
   // the DOM probe, plain print output and link-decorated print output.
   function* presentation(value,hint) {
-    value=compositionNumbers(value);
+    // Normalize before splitting off a denominator that carries a unit.
+    value=copyableFractions(compositionNumbers(value));
     const title=hint?.role==="title";
     let parts=title ? titleParts(value) : displayParts(value);
     if(hint?.role==="caption" || hint?.role==="panels")parts=captionParts(parts);
@@ -472,7 +485,12 @@ var FulltextText = (() => {
   // p with a formula and its gas state forms ONE index with a nested count.
   function joinIndexFragments(value) {
     if (!value.includes("</sub>")) return value;
-    const pattern = /([A-Za-zΑ-Ωα-ω])((?:<sub>[^<>\r\n]{1,44}<\/sub>)(?:[ \t\u00a0\u2009\u202f]*<sub>[^<>\r\n]{1,44}<\/sub>){1,5})/gu;
+    // A baseline decimal point can separate two pieces of one atomic
+    // count. Keep the point at index height before masking the compound.
+    if(value.includes("</sub>.<sub>"))value=value.replace(
+      /(?<![A-Za-z])([A-Z][a-z]?)<sub>(\d{1,3})<\/sub>\.<sub>(\d{1,5}(?:[+−–-][xyzδ])?)<\/sub>(?=[A-Z][a-z]?|[^A-Za-z]|$)/gu,
+      (all,atom,a,b)=>elements.has(atom) ? atom+"<sub>"+a+"."+b+"</sub>" : all);
+    const pattern = /([A-Za-zΑ-Ωα-ω∑])((?:<sub>[^<>\r\n]{1,44}<\/sub>)(?:[ \t\u00a0\u2009\u202f]*<sub>[^<>\r\n]{1,44}<\/sub>){1,5})/gu;
     return value.replace(pattern, (whole, base, sequence, offset) => {
       const parts = Array.from(sequence.matchAll(/<sub>([^<>]+)<\/sub>/g), m=>m[1].trim());
       const joint = parts.join("");
@@ -482,7 +500,8 @@ var FulltextText = (() => {
       }
       const atom = offset && /[a-z]/.test(base) ? value[offset-1]+base : base;
       if (elements.has(atom) && /^\d{1,3}(?:\.\d{1,4})?[+−–-][xyzδ]$/u.test(joint) ||
-          /^[ABEFGHT]$/.test(base) && /^[1-4][gu]$/.test(joint)) {
+          /^[ABEFGHT]$/.test(base) && /^[1-4][gu]$/.test(joint) ||
+          /^[A-Z∑]$/.test(base) && parts.length===2 && /^[ijk]{2}$/.test(joint)) {
         return base + "<sub>" + joint + "</sub>";
       }
       return whole;
@@ -511,8 +530,27 @@ var FulltextText = (() => {
     const n=Number(digits);
     return suffix===(n%100>=11 && n%100<=13 ? "th" : ({1:"st",2:"nd",3:"rd"})[n%10] || "th");
   }
+  // A reader may put a lower index between two prime glyphs sharing a
+  // single upper baseline. Count the marks on the same component before
+  // masking it. An ordinary modifier letter in a name or label is not math.
+  function componentPrimes(value) {
+    if(!/[ʹʺ′″‴]/u.test(value))return value;
+    return value.replace(/([εϵɛμµ])([ʹʺ′″‴]{0,3})(<sub>[\p{L}\d.,+-]{1,12}<\/sub>)?([ʹʺ′″‴]{0,3})(?![ʹʺ′″‴])/gu,
+      (raw,g,left,sub="",right)=>{
+        const marks=(left+right).replace(/[ʺ″]/gu,"′′").replace(/‴/gu,"′′′");
+        if(!marks.length || marks.length>3)return raw;
+        const prime="′″‴"[marks.length-1];
+        const base=g==="µ"?"μ":g==="ɛ"?"ε":g;
+        return base+(left?prime+sub:sub+prime);
+      });
+  }
+
   function requestTypography(value) {
-    return value.replace(/[ﬀ-ﬆ]/gu, c=>c.normalize("NFKC"))
+    return copyableFractions(componentPrimes(value).replace(/[ﬀ-ﬆ]/gu, c=>c.normalize("NFKC"))
+      .replace(/[¼½¾⅐-⅞]/gu,(c,i,t)=>(i && /\d/.test(t[i-1])?" ":"")+c.normalize("NFKC")))
+      // Adjacent Latin and Symbol runs can lose the word break. Keep
+      // the transition and phase names available to the translator.
+      .replace(/(?<![\p{L}\d])([α-ω][′″]?)(?=phases?\b|to\s+[α-ω])/gu,"$1 ")
       // 2nd-order scattering is prose, unlike a number to the nth power.
       .replace(/(?<![\d.A-Za-z])(\d{1,4})<sup>(st|nd|rd|th)<\/sup>(?=[ \t‐–-]+(?:order|harmonic|mode|cycle|edition)\b)/gu,
         (m,n,s)=>ordinal(n,s)?n+s:m)
@@ -719,11 +757,12 @@ var FulltextText = (() => {
   const dimFactor = String.raw`(?:[ΦφØ]\s*)?${spacedOrDecimal}(?:\s*${unit})?`;
   const dimensions = String.raw`(?:[ΦφØ]\s*${spacedOrDecimal}(?:\s*${unit})?(?:\s*×\s*${dimFactor})*|${dimFactor}(?:\s*×\s*${dimFactor})+\s*${unit})`;
   const powerRange = String.raw`${power}\s*[–—-]\s*(?:${power}|${decimal})`;
-  const measurement = String.raw`(?:${powerRange}|${dimensions}|${power}|${spacedOrDecimal}(?:\s*[±–−]\s*${spacedOrDecimal})?)\s*${unit}(?:(?:\s*[/∕·⋅]\s*|\s+)${unit})*`;
+  // A superscript can be the only separator in m²g⁻¹.
+  const measurement = String.raw`(?:${powerRange}|${dimensions}|${power}|${spacedOrDecimal}(?:\s*[±–−]\s*${spacedOrDecimal})?)\s*${unit}(?:(?:\s*[/∕·⋅]\s*|\s+|(?<=</sup>))${unit})*`;
   // A mantissa or value and its entire unit must go through translation as one
   // token. Protecting only the raised unit exponent lets it change operands.
   const quantities = new RegExp(String.raw`(?<![\p{Script=Latin}\d.])(?:(?:[+−-]\s*)?${measurement}|${power})(?![\p{Script=Latin}\p{Script=Greek}\d])`, "gu");
-  const formulaPattern = new RegExp(String.raw`${term}(?:\s*[=≈≃≠≤≥±×+−*/∕→⇌↔∼~·⋅•∙∝-]\s*${term})*`, "gu");
+  const formulaPattern = new RegExp(String.raw`${term}(?:\s*[=≈≃≠≤≥±×+−*/∕→⇌↔⇔∼~·⋅•∙∝-]\s*${term})*`, "gu");
   const mathFunctionName = String.raw`(?:abs|log|lg|ln|exp|lim|max|min|sin|cos|tan|sinh|cosh|tanh|det)`;
   const functionSource = String.raw`(?:√|\b${mathFunctionName})\s*[\[(]`;
   const functionStart = new RegExp(functionSource, "gu");
@@ -833,7 +872,25 @@ var FulltextText = (() => {
     // denominator or subscript. Restrict factors to short mathematical atoms.
     const relation = /(?<![A-Za-z0-9])(?:[A-Za-zα-ωΑ-Ω][′″]?(?:<su[bp]>[^<>\s]{1,8}<\/su[bp]>)*)\s*[≈=≃∝]\s*\((?:[\d.α-ωΑ-Ω+−×*/\s-]|[A-Za-z](?![a-z])){1,36}\)(?:[α-ωΑ-ΩA-Za-z](?:<su[bp]>[^<>\s]{1,8}<\/su[bp]>)*)?(?:\s*[/∕]\s*(?:[\d.]+|[A-Za-zα-ω]))?(?![A-Za-z0-9<])/gu;
     for (const m of text.matchAll(relation)) pushBalanced(m.index,m.index+m[0].length);
-    for (const match of text.matchAll(quantities)) pushBalanced(match.index, match.index + match[0].length);
+    // Bind an indexed summation and its products to their sign. Otherwise
+    // a translator can move the operator or lose one of the dummy indices.
+    if(text.includes("∑")) {
+      const summation=/(?<![A-Za-z])(?:[A-Za-zα-ωΑ-Ω](?:<sub>[^<>\s]{1,6}<\/sub>)?\s*=\s*[−-]?\s*)?∑<sub>[a-z,]{1,6}<\/sub>(?:\s*(?:[•·⋅×]\s*)?[A-Za-zα-ωΑ-Ω]<sub>[^<>\s]{1,8}<\/sub>){1,12}/gu;
+      for(const m of text.matchAll(summation))pushBalanced(m.index,m.index+m[0].length);
+    }
+    // A Raman mode such as A₁g contains "1g" in its index, not a mass.
+    // A measurement can own a whole exponent, but never start inside a script.
+    const scriptTokens = Array.from(text.matchAll(/<(sub|sup)>[^<>]*<\/\1>/gu));
+    let scriptIndex = 0;
+    for (const match of text.matchAll(quantities)) {
+      while (scriptIndex < scriptTokens.length &&
+          scriptTokens[scriptIndex].index + scriptTokens[scriptIndex][0].length <= match.index) scriptIndex++;
+      if (scriptTokens[scriptIndex]?.index < match.index) continue;
+      // "Figure 2 N₂" is a caption and "6Kₛ" is a term, not a force
+      // or temperature. Let the formula pass claim the entire indexed atom.
+      if (text.startsWith("<sub>",match.index + match[0].length)) continue;
+      pushBalanced(match.index, match.index + match[0].length);
+    }
     // Keep numeric inequalities such as ε″ < 5 intact without treating
     // angle brackets around subscript/superscript markup as operators.
     for(const m of text.matchAll(/[α-ωΑ-Ω][′″]?(?:<sub>[a-z0-9]{1,5}<\/sub>)?\s*[<>]\s*[−-]?\d+(?:\.\d+)?(?![\dA-Za-z])/gu))
@@ -844,7 +901,7 @@ var FulltextText = (() => {
       const token = match[0];
       const greekMath = greek.test(token) && !greekWord.test(token) &&
         (!greekProse || /[′″‴=≈]|<(?:sub|sup)>/.test(token));
-      const reciprocal = /^\d+\s*[/∕]\s*[A-Za-z]$/.test(token);
+      const reciprocal = /^\d+\s*[/∕]\s*[A-Za-z]$/.test(token) || /^\(?\d∕[1-9]\)?$/.test(token);
       const equation = /[a-zA-Z]\s*=\s*[a-zA-Z]\s*=/.test(token);
       const composite = /^(?:[A-Z][a-z]?\d*){1,5}(?:[/∕](?:[A-Z][a-z]?\d*){1,5})+$/.test(token);
       const groupIndex=/^(?:[A-Z][a-z]?){1,6}\((?:[A-Z][a-z]?){1,5}\)<sub>[\d.]+<\/sub>/u.test(token);
@@ -888,7 +945,7 @@ var FulltextText = (() => {
     }
     // Protect standalone citations, radical charges and scripts even if their
     // base was outside the recognised expression. Never split a tag in two.
-    for (const match of text.matchAll(/<(sub|sup)>[^<>]*<\/\1>/gu)) {
+    for (const match of scriptTokens) {
       const start = match.index, end = start + match[0].length;
       const inner = spans.find(s => s.start < end && s.end > start);
       if (inner) {
@@ -897,7 +954,9 @@ var FulltextText = (() => {
       } else {
         // A quantity mask may already own the right-hand side. Leave
         // citations independent but never isolate the script of a variable.
-        const base = text.slice(Math.max(0,start-3),start).match(/(?<![A-Za-z])[α-ωΑ-ΩµA-Za-z][′″]?$/u)?.[0];
+        const left = text.slice(Math.max(0,start-20),start);
+        const compound = match[1]==="sub" && left.match(/(?<![A-Za-zα-ωΑ-Ω])(?:[a-z]?(?:[A-Z][a-z]?){1,6}[α-ω]?|fr)$/u)?.[0];
+        const base = compound || left.match(/(?<![A-Za-z])[α-ωΑ-ΩµA-Za-z][′″]?$/u)?.[0];
         const from = base && !spans.some(s=>s.end>start-base.length && s.start<start) ? start-base.length : start;
         spans.push({start:from,end});
       }
@@ -935,15 +994,25 @@ var FulltextText = (() => {
       while (idx + 1 < spans.length) {
         const nxt = spans[idx + 1];
         const between = text.slice(cur.end, nxt.start);
+        const indexedAtom = nxt.start===cur.end && text.slice(cur.end-6,cur.end)==="</sub>" &&
+          /[A-Z][a-z]?<sub>[\d.]+<\/sub>$/.test(text.slice(cur.start,cur.end)) &&
+          /^(?:[A-Z][a-z]?){1,5}<sub>[\d.]+<\/sub>$/.test(text.slice(nxt.start,nxt.end));
         const adjSubJoin = between === " " && /<\/sub>$/.test(text.slice(cur.start, cur.end)) &&
           /^<sub>/.test(text.slice(nxt.start, nxt.end));
-        if (nxt.start >= cur.end && (adjSubJoin || (/^[\s=≈≃≠≤≥±×+−*/∕•∙·⋅∝-]+$/u.test(between) &&
+        if (nxt.start >= cur.end && (indexedAtom || adjSubJoin || (/^[\s=≈≃≠≤≥±×+−*/∕•∙·⋅∝-]+$/u.test(between) &&
             (/√/.test(text.slice(cur.start, cur.end)) || /√/.test(text.slice(nxt.start, nxt.end)))))) {
           cur.end = Math.max(cur.end, nxt.end);
           spans.splice(idx + 1, 1);
         } else {
           break;
         }
+      }
+      // An inequality before a composite can leave its shell outside
+      // the placeholder. Attach only an immediate uppercase material
+      // suffix. Prose and the next scripted formula have their own spans.
+      if (text[cur.end]==="@" && /[A-Z][a-z]?<sub>[\d.]+<\/sub>$/.test(text.slice(cur.start,cur.end))) {
+        const shell=text.slice(cur.end,cur.end+14).match(/^@[A-Z][A-Z0-9]{0,9}(?![A-Za-z0-9<@])/u)?.[0];
+        if (shell && (!spans[idx+1] || cur.end+shell.length<=spans[idx+1].start))cur.end+=shell.length;
       }
     }
     let offset = 0;
@@ -1027,7 +1096,7 @@ var FulltextText = (() => {
   }
 
   const isMathFunction = value => bareMathFunction.test(plain(value).trim());
-  const isReferencesHeading = value => /^(?:\d+\.?\s+)?(?:references|bibliography|参考文献)\s*$/iu.test(plain(value).trim());
+  const isReferencesHeading = value => /^(?:\d+\.?\s+)?(?:references(?:\s+(?:and|&)\s+notes)?|notes\s+(?:and|&)\s+references|bibliography|参考文献)\s*[:：]?$/iu.test(plain(value).trim());
 
   function formulaSpacing(text) {
     if (groupedMathFunction.test(text)) return text.replace(/\s+/g, "");
@@ -1101,7 +1170,7 @@ var FulltextText = (() => {
   }
 
   function maskFormulas(source) {
-    const normalized = requestTypography(source);
+    const normalized = joinIndexFragments(requestTypography(source));
     const parts = pairAssignments(transportParts(normalized));
     const originals = new Map();
     // The sentinel is transport data only. Treat a literal occurrence in the
@@ -1176,6 +1245,17 @@ var FulltextText = (() => {
         withoutEmail(plain(source)).split(/\s+/u).length < 30) return true;
     const raw = plain(source).normalize("NFKC").replace(/[−–]/g, "-").trim();
     if (!raw) return false;
+    // Legend entries can form one text block. Re-sending an entire set of
+    // sample codes on an unchanged reply will never produce prose.
+    if(raw.length<=320 && raw.includes(" ")) {
+      const tokens=raw.replace(/(?:^|\s)[′'ʹ]{1,2}\s*/gu," ").trim().split(/\s+/u);
+      if(tokens.length>=3 && tokens.length<=24 && tokens.some(s=>/[a-z]/.test(s)) &&
+         tokens.every(s=>/^(?:[A-Z][a-z]?){1,8}$/.test(s) &&
+           s.match(/[A-Z][a-z]?/g).every(c=>elements.has(c))))return true;
+      const series=tokens[0].match(/^([A-Z][\w@-]{1,32}?[-_])\d+(?:\.\d+)?$/);
+      if(series && tokens.length>=2 && new Set(tokens).size>=2 &&
+         tokens.every(s=>s.startsWith(series[1]) && /^\d+(?:\.\d+)?$/.test(s.slice(series[1].length))))return true;
+    }
     // EDS X-ray lines (Si K, Fe K, Al Kα) and XPS orbitals (Si 2p3/2, Cr 2p, O 1s)
     if (/^[A-Z][a-z]?\s+[KLM][αβγ\d]*$/.test(raw)) return true;
     if (/^[A-Z][a-z]?\s+\d[spdf](?:\s*\d\/\d)?$/i.test(raw)) return true;
@@ -1312,7 +1392,7 @@ var FulltextText = (() => {
     return result;
   }
 
-  return { runs, renderedRuns, displayParts, presentation, emphasis, plain, normalize, html, composeHTML, length, slice, setContents, split, restore, joinIndexFragments, cleanPunctuation, label, unicode,
+  return { runs, renderedRuns, displayParts, presentation, emphasis, plain, normalize, html, composeHTML, length, slice, setContents, split, restore, joinIndexFragments, cleanPunctuation, label, unicode, componentPrimes,
     isElementSymbol:s=>elements.has(s), isSymbolLabel, withoutEmail, isEquation, isChemicalReaction, isMathFunction, isReferencesHeading, formulaParts, maskFormulas, chemicalDash,
     hasPhantomMarker, stripPhantomMarkers };
 })();

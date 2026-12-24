@@ -7,8 +7,8 @@ const PDFLib = require("../src/vendor/pdf-lib.min.js");
 
 const scripts = ["comparison", "fulltext", "spread"].map(name =>
   readFileSync(path.join(__dirname, "../src", name + ".js"), "utf8"));
-const { FulltextComparison, FulltextSpread } = vm.runInThisContext(
-  "(PDFLib => {" + scripts.join("\n") + "\nreturn { FulltextComparison, FulltextSpread }; })"
+const { FulltextComparison, FulltextSpread, FulltextPDF } = vm.runInThisContext(
+  "(PDFLib => {" + scripts.join("\n") + "\nreturn { FulltextComparison, FulltextSpread, FulltextPDF }; })"
 )(PDFLib);
 const json = value => JSON.parse(JSON.stringify(value));
 
@@ -23,6 +23,23 @@ test("comparison recognizes the translation page labels and their original suppl
   }
 });
 
+test("PDF re-import checks the complete sequence of labels, not a name or a single page",async()=>{
+  const {PDFName,PDFHexString,PDFDocument}=PDFLib;
+  async function paired(labels){
+    const doc=await PDFDocument.create(),nums=[];
+    for (const [index,label] of labels.entries()) {
+      doc.addPage([120,180]);
+      if(label!=null)nums.push(index,doc.context.obj(label ? {P:PDFHexString.fromText(label)} : {S:"D"}));
+    }
+    doc.catalog.set(PDFName.of("PageLabels"),doc.context.obj({Nums:nums}));
+    return FulltextPDF.pageLabels(await PDFDocument.load(await doc.save())).isPaired();
+  }
+  assert.equal(await paired(["","译 1","","译 2","补 1"]),true);
+  assert.equal(await paired(["Translation 1","","Translation 2",""]),true);
+  for(const list of [["","译 1",null,null],["译 1","译 2"],["","译 1","","译 5"],["Figure 2",null,null]]){
+    assert.equal(await paired(list),false);
+  }
+});
 test("parallel PDF exports rotated and cropped pages with transformed ink and working links", async () => {
   const { PDFDocument, PDFName, PDFArray, PDFDict, PDFHexString, degrees } = PDFLib;
   const doc = await PDFDocument.create();

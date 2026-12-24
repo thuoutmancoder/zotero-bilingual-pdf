@@ -5,6 +5,54 @@ var FulltextTranslation = (() => {
   const english = !!globalThis.FulltextLocale?.en;
   const services = new Map();
   const maxRetries = 5;
+  // A bounded, volatile checkpoint. Never write a paper or a provider
+  // credential to preferences, logs, the PDF, or the Zotero database.
+  const paused = new Map();
+  let savedChars = 0;
+  function remove(id) {
+    const old = paused.get(id);
+    if (!old) return;
+    paused.delete(id);
+    savedChars -= old.chars;
+    old.cancel?.();
+  }
+  function discard(profile) {
+    for (const [id, old] of paused) if (!profile || old.profile === profile) remove(id);
+  }
+  function begin(api, options) {
+    const { itemID, service, langfrom, langto, documentTitle } = options;
+    if (!itemID || !api.profile || api.profile.invalid) return;
+    const id = JSON.stringify([itemID, service, langfrom, langto, documentTitle]);
+    const old = paused.get(id);
+    remove(id);
+    const entry = old?.profile === api.profile && old.until > Date.now() ? old :
+      { profile: api.profile, parts: new Map(), chars: 0 };
+    return {
+      get: key => entry.parts.get(key),
+      save(key, value) {
+        if (entry.parts.has(key) || !value || entry.chars + key.length + value.length > 500000) return;
+        entry.parts.set(key, value);
+        entry.chars += key.length + value.length;
+      },
+      finish(error) {
+        if (!error?.retryable || !entry.chars || entry.profile.invalid) return;
+        remove(id);
+        while (paused.size && (paused.size >= 32 || savedChars + entry.chars > 3000000)) {
+          remove(paused.keys().next().value);
+        }
+        const ttl = 60 * 60 * 1000;
+        entry.until = Date.now() + ttl;
+        paused.set(id, entry);
+        savedChars += entry.chars;
+        const timers = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+        const timer = timers.setTimeout(() => { if (paused.get(id) === entry) remove(id); }, ttl);
+        timer?.unref?.();
+        entry.cancel = () => timers.clearTimeout(timer);
+        error.message += english ? " Retry this PDF within one hour without closing Zotero to reuse completed segments." :
+          " 保持 Zotero 运行，在一小时内重新翻译此附件可复用已完成的片段。";
+      }
+    };
+  }
   const connectionJobs = new Map();
   const connectionPreferences = [
     "network.http.max-persistent-connections-per-server",
@@ -34,6 +82,8 @@ var FulltextTranslation = (() => {
   }
 
   function close() {
+    discard();
+    services.clear();
     connectionJobs.clear();
     updateConnections();
   }
@@ -134,12 +184,14 @@ var FulltextTranslation = (() => {
     } catch { /* Headers may be unavailable after a transport failure. */ }
     let wait = 0;
     if (after != null) {
-      wait = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+      const value=String(after).trim();
+      wait = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
     }
     // Do not park the entire document queue behind an hour-long provider
     // cooldown, or retry earlier than its advertised reset.
-    if (wait > 300000) return null;
-    return { limited, delay: Math.max(1000 * 2 ** Math.min(attempt, 4), Number.isFinite(wait) ? wait : 0) };
+    const throttled = limited || (code === 503 && wait > 0);
+    return { limited: throttled, long: wait > 300000,
+      delay: Math.max((throttled ? 2000 : 1000) * 2 ** Math.min(attempt, 4), Number.isFinite(wait) ? wait : 0) };
   }
 
   const inlineErrorRE = /^(?:too many requests|rate[ -]?limit(?:ed| exceeded)?|quota (?:exceeded|exhausted)|insufficient (?:quota|balance|credits)|invalid (?:api[ -]?key|token)|unauthori[sz]ed|authentication (?:failed|required)|service unavailable|internal server error|bad gateway|gateway timeout|请求过于频繁|请求频率过高|额度(?:已)?(?:不足|耗尽|用尽)|余额(?:不足|用尽)|密钥无效)/i;
@@ -158,12 +210,81 @@ var FulltextTranslation = (() => {
   // prose, never a paper title, citation, equation or quoted term.
   const connectors = { consequently:"因此", therefore:"因此", however:"然而", moreover:"此外",
     furthermore:"此外", nevertheless:"尽管如此", meanwhile:"与此同时", conversely:"反之" };
+  // When a translated caption begins with a measurement, the number
+  // can run into its label ("图920 wt%"). Only separate an exact source
+  // label and a quantity independently attested in the caption body.
+  function separateQuantity(source,text) {
+    const lead=source.match(/^\s*(fig(?:ure)?\.?|table)\s*(S?\d{1,4})(?:[.:|]?\s+)(?!shows?\b|presents?\b|lists?\b|illustrates?\b)/i);
+    const local=text.match(/^(\s*[图圖表]\s*)(S?\d+(?:\.\d+){0,2})/i);
+    if (!lead || !local || /^table/i.test(lead[1])!==local[1].includes("表") ||
+        !local[2].startsWith(lead[2])) return text;
+    const suffix=local[2].slice(lead[2].length);
+    if (!suffix) return text;
+    const number=suffix.replace(/^\./,"");
+    if (!/^\d+(?:\.\d+)?$/.test(number)) return text;
+    const rest=text.slice(local[0].length);
+    const unit=/^\s*((?:wt|vol|at)\.?\s*%|%|[μµnmck]?m|[kMG]?Hz|dB|K|°\s*C|MPa|GPa|Oe|kOe)(?![A-Za-z])/i.exec(rest);
+    if (!unit) return text;
+    const token=unit[1].replace(/\s+/g,"").replace(".","").replace("µ","μ").toLowerCase();
+    const body=FulltextText.plain(source.slice(lead[0].length)).replace(/µ/g,"μ")
+      .replace(/(wt|vol|at)\.?\s*%/gi,"$1%").toLowerCase();
+    const pattern=new RegExp("(?<![.\\d])"+number.replace(".","\\.")+"\\s*"+token+"(?![a-z])");
+    if (!pattern.test(body)) return text;
+    return local[1]+lead[2]+(suffix.startsWith(".")?". ":" ")+number+rest;
+  }
+  function sampleSeparators(source, text) {
+    // A label split over two printed lines may also lose its hyphen in
+    // translation. Require exactly one spelling in the source, at least
+    // two element-like parts and identical case, digits and order.
+    if(!/[A-Za-z][-‐‑]\d/.test(source))return text;
+    const labels=/(?<![A-Za-z0-9_@·‐‑-])(?:[A-Z][a-z]?){1,6}(?:[-‐‑]?\d{1,4}(?:[A-Z][a-z]?){0,3}){1,4}(?![A-Za-z0-9_@·‐‑-]|\.\d)/gu;
+    const key=s=>s.replace(/[-‐‑]/g,"");
+    const known=new Map();
+    for(const [s] of source.matchAll(labels)){
+      if(!/[A-Z].*[A-Z]/.test(s) || !/[a-z]/.test(s))continue;
+      const k=key(s);
+      known.set(k,known.has(k) && known.get(k)!==s ? null : s);
+    }
+    return text.replace(labels,s=>{
+      const original=known.get(key(s));
+      if(!original || s.length>=original.length)return s;
+      const without=o=>o.replace(/[‐‑]/g,"-");
+      const pieces=without(original).split("-");
+      const compact=without(s);
+      let pos=0;
+      for(const part of pieces){
+        if(pos && compact[pos]==="-")pos++;
+        if(!compact.startsWith(part,pos))return s;
+        pos+=part.length;
+      }
+      return original;
+    });
+  }
   function restoreConnectors(source, text, langto) {
+    // After all placeholders resolve, a provider can still have duplicated
+    // one delimiter. Leave literal mathematical brackets and paired text alone.
+    if (/[⟦⟧]/u.test(text) && !/[⟦⟧]/u.test(source)) {
+      const stack = [], orphan = new Set();
+      for (const match of text.matchAll(/[⟦⟧]/gu)) {
+        if (match[0] === "⟦") stack.push(match.index);
+        else if (stack.length) stack.pop();
+        else orphan.add(match.index);
+      }
+      for (const pos of stack) orphan.add(pos);
+      if (orphan.size) text = text.replace(/[⟦⟧]/gu, (value,i) => orphan.has(i) ? "" : value);
+    }
     if (!/^zh(?:-|$)/i.test(langto || "") || /\p{Script=Han}/u.test(source)) return text;
     // The Greek prefix is protected, but the phase name is prose. Leave a
     // provider's own translation or glossary wording intact.
     if (/\p{Script=Han}/u.test(text)) {
       const traditional = /^zh-(TW|HK|Hant)/i.test(langto);
+      // A misaligned batch can copy a neighbouring subsection's heading.
+      // Preserve the provider's wording when the section ID already agrees.
+      const heading=source.match(/^(\d{1,2}(?:\.\d+)*)(\.?)\s+Experimental section\.?$/i);
+      const translatedID=text.match(/^(\d{1,2}(?:\.\d+)*)(?:[.、]?\s*[\p{Script=Han}])/u);
+      if (heading && translatedID && heading[1]!==translatedID[1])
+        return heading[1]+heading[2]+(traditional ? " 實驗部分" : " 实验部分");
+      text=sampleSeparators(source,separateQuantity(source,text));
       text = text.replace(/([α-ωΑ-Ω][′″]?)-([ma][a-z]+)\b/gu, (whole, prefix, term) => {
         if (!source.includes(whole)) return whole;
         if (term === "martensite") return prefix + (traditional ? "-馬氏體" : "-马氏体");
@@ -296,6 +417,12 @@ var FulltextTranslation = (() => {
     }
     const service = services.get(key);
     let done = 0, failure;
+    function stop(message, retryable) {
+      failure = new Error(message);
+      if (retryable) failure.retryable = true;
+      job.fail?.(failure);
+      throw failure;
+    }
     function check() {
       job.check();
       if (failure) throw failure;
@@ -308,7 +435,11 @@ var FulltextTranslation = (() => {
     // a peer can receive a rate-limit response while we are queued.
     async function attemptCall(token,start) {
       const later={};
-      const paused=()=>service.resumeAt>Date.now() || service.probe && service.probe!==token;
+      const paused=()=>{
+        if (service.stopUntil > Date.now()) stop(english ?
+          "The provider is still on cooldown. Try again later." : "服务仍在限流等待期，请稍后再试。", true);
+        return service.resumeAt > Date.now() || service.probe && service.probe!==token;
+      };
       for(;;){
         check();
         while(paused()){
@@ -347,20 +478,30 @@ var FulltextTranslation = (() => {
       if (echoed) {
         if (attempt < maxRetries) {
           service.resumeAt = Math.max(service.resumeAt, Date.now() + 1500 * 2 ** Math.min(attempt, 3));
-          service.serialUntil = service.resumeAt + 3000;
+          service.serialUntil = Math.max(service.serialUntil, service.resumeAt + 3000);
           service.probe ||= token;
           progress(english ? `Provider returned the source. Waiting for retry ${attempt + 1} / ${maxRetries}…` :
-            `翻译接口返回原文（疑似限流或服务异常），等待后重试 ${attempt + 1} / ${maxRetries} 次…`);
+            `翻译接口原样返回了这段文字，等待后重试 ${attempt + 1} / ${maxRetries} 次…`);
           return null;
         }
-        failure = new Error(english ? `Page ${number}, paragraph ${block + 1}. The provider still returned the source after ${maxRetries} retries. Check the target language and test the connection. For rate limits try 2–4 total requests at a time.` :
-          `第 ${number} 页第 ${block + 1} 段翻译接口持续返回原文。已重试 ${maxRetries} 次。请在「设置 → 双语全文翻译」核对目标语言并测试连接。若接口限流，请将请求总上限降至 2–4。`);
+        failure = new Error(english ? `Page ${number}, paragraph ${block + 1}. The provider still returned the source after ${maxRetries} retries. Check the target language and test the connection.` :
+          `第 ${number} 页第 ${block + 1} 段翻译接口持续返回原文。已重试 ${maxRetries} 次。请在「设置 → 双语全文翻译」核对目标语言并测试连接。`);
+        failure.retryable = true;
         throw failure;
       }
+      return failedCall(task, attempt, token, block);
+    }
+    function failedCall(task, attempt, token, block) {
       const retry = retryInfo(task, attempt);
-      if (retry && attempt < maxRetries) {
+      if (retry) {
         service.resumeAt = Math.max(service.resumeAt, Date.now() + retry.delay);
-        service.serialUntil = service.resumeAt + 3000;
+        service.serialUntil = Math.max(service.serialUntil, service.resumeAt + (retry.limited ? 30000 : 3000));
+        if (retry.long || (retry.limited && attempt >= maxRetries)) {
+          service.stopUntil = Math.max(service.resumeAt, Date.now() + 60000);
+          service.serialUntil = Math.max(service.serialUntil, service.stopUntil + 30000);
+        }
+      }
+      if (retry && !retry.long && attempt < maxRetries) {
         service.probe ||= token;
         const reason = retry.limited ? "翻译接口限流" : "翻译服务暂时未响应或请求失败";
         progress(english ? `${retry.limited ? "Rate limit reached" : "Service unavailable"}. Waiting for retry ${attempt + 1} / ${maxRetries}…` :
@@ -369,21 +510,19 @@ var FulltextTranslation = (() => {
       }
       const code = Number(task?.status || task?.response?.status);
       if (english) {
-        const reason = retry ? (retry.limited ? "Rate limit persists." : "Service unavailable.") +
+        const reason = retry && !retry.long ? (retry.limited ? "Rate limit persists." : "Service unavailable.") +
           " Stopped after " + maxRetries + " retries." :
-          (code === 429 || code === 529 ? "Service requested a long wait. Try again later." :
+          (retry?.long ? "Service requested a long wait. Try again later." :
             (code >= 400 && code <= 599 ? "HTTP " + code + ". " : "") +
             "Check your provider settings and quota, then test the connection.");
-        failure = new Error("Translation failed on page " + number + ", paragraph " + (block + 1) + ". " + reason);
-        throw failure;
+        stop("Translation failed on page " + number + ", paragraph " + (block + 1) + ". " + reason, !!retry);
       }
-      const detail = retry ? (retry.limited ? "翻译接口持续限流，" : "翻译服务未能恢复，") +
+      const detail = retry && !retry.long ? (retry.limited ? "翻译接口持续限流，" : "翻译服务未能恢复，") +
         `已重试 ${maxRetries} 次，已停止翻译。` :
-        (code === 429 || code === 529 ? "服务要求长时间等待，请稍后再试。" :
+        (retry?.long ? "服务要求长时间等待，请稍后再试。" :
           (code >= 400 && code <= 599 ? "服务返回 " + code + "。" : "") +
           "请在「设置 → 双语全文翻译」检查服务配置和额度，并测试连接。");
-      failure = new Error(`第 ${number} 页第 ${block + 1} 段翻译失败。${detail}`);
-      throw failure;
+      stop(`第 ${number} 页第 ${block + 1} 段翻译失败。${detail}`, !!retry);
     }
 
     function review(kind) {
@@ -473,94 +612,120 @@ var FulltextTranslation = (() => {
     }
 
     const pendingRequests = [];
-    if (typeof api.translateBatch === "function") {
-      const batchable = [];
-      for (const req of requests) {
-        if (req.mask.keep || FulltextText.label(req.text, options.langto) !== undefined) {
-          pendingRequests.push(req);
-        } else {
-          batchable.push(req);
+    const batchable = [];
+    function complete(req, result) {
+      parts[req.block][req.index] = result;
+      if (req.key && result !== req.text) job.checkpoint.save(req.key, result);
+      done++;
+    }
+    function fromBatch(req, raw) {
+      let accepted = null;
+      if (typeof raw === "string" && raw.trim()) {
+        const normalized = FulltextText.normalize(raw.trim());
+        if (FulltextText.plain(normalized).trim() &&
+            !suspiciousBatchPair(req.text, normalized, options.langto) &&
+            !missingDecimals(req.text,normalized) &&
+            !isInlineErrorText(req.text, normalized) &&
+            !isUntranslatedEcho(req.text, normalized, options.langto)) {
+          const restored = FulltextText.restore(req.text, normalized);
+          if (!req.mask.restore) {
+            if (!FulltextText.hasPhantomMarker(restored)) accepted = FulltextText.cleanPunctuation(restored);
+          } else {
+            const unmasked = req.mask.restore(req.text, restored);
+            if (unmasked !== null && !FulltextText.hasPhantomMarker(unmasked)) {
+              accepted = FulltextText.cleanPunctuation(unmasked);
+            }
+          }
         }
       }
-      if (batchable.length >= 2) {
-        const encoder = new TextEncoder();
-        const batches = [];
-        let cur = [], bytes = 0;
-        for (const req of batchable) {
-          const sz = encoder.encode(req.text).length;
-          if (cur.length && (cur.length >= 14 || bytes + sz > 5500)) {
-            batches.push(cur);
-            cur = [];
-            bytes = 0;
-          }
-          cur.push(req);
-          bytes += sz;
-        }
-        if (cur.length) batches.push(cur);
-        const batchResults = await processLimited(batches,limit,check,async batch => {
+      if (accepted !== null) {
+        complete(req, accepted);
+        if (job.quality) job.quality.batchHits++;
+      } else {
+        pendingRequests.push(req);
+        if (job.quality) job.quality.fallbackBlocks++;
+      }
+    }
+    async function sendBatch(batch) {
+      const token = {};
+      try {
+        // A busy provider needs fewer requests. Never turn one failed
+        // transport call into up to fourteen independent retries.
+        for (let attempt = 0; ; attempt++) {
           check();
           const payload = batch.map((r, id) => ({ id, text: r.text }));
           let res;
-          const token={};
           try {
-            res=await attemptCall(token,register=>api.translateBatch(payload,options,register));
-          } catch (e) {
+            const opts = attempt ? { ...options, retryAttempt: true } : options;
+            res = await attemptCall(token, register => api.translateBatch(payload, opts, register));
+          } catch (error) {
             check();
-            res = e;
-          } finally {
-            if(service.probe===token)service.probe=null;
+            res = error;
           }
           check();
-          if (res?.status !== "success") {
-            const retry = retryInfo(res, 0);
-            if (retry?.limited) {
-              service.resumeAt = Math.max(service.resumeAt, Date.now() + retry.delay);
-              service.serialUntil = service.resumeAt + 3000;
-              progress("批量接口限流，等待后逐段重试…");
-            }
-          }
-          const map = res?.status === "success" ? parseBatchJson(res.result, payload.map(p => p.id)) : null;
-          return { batch, map };
-        });
-        for (const { batch, map } of batchResults) {
-          for (let k = 0; k < batch.length; k++) {
-            const req = batch[k];
-            const raw = map?.get(k);
-            let accepted = null;
-            if (typeof raw === "string" && raw.trim()) {
-              const normalized = FulltextText.normalize(raw.trim());
-              if (FulltextText.plain(normalized).trim() &&
-                  !suspiciousBatchPair(req.text, normalized, options.langto) &&
-                  !missingDecimals(req.text,normalized) &&
-                  !isInlineErrorText(req.text, normalized) &&
-                  !isUntranslatedEcho(req.text, normalized, options.langto)) {
-                const restored = FulltextText.restore(req.text, normalized);
-                if (!req.mask.restore) {
-                  if (!FulltextText.hasPhantomMarker(restored)) accepted = FulltextText.cleanPunctuation(restored);
-                } else {
-                  const unmasked = req.mask.restore(req.text, restored);
-                  if (unmasked !== null && !FulltextText.hasPhantomMarker(unmasked)) {
-                    accepted = FulltextText.cleanPunctuation(unmasked);
-                  }
-                }
+          if (res?.status === "success" && !isInlineErrorText("", String(res.result ?? ""))) {
+            const map = parseBatchJson(res.result, payload.map(p => p.id));
+            const again = [];
+            for (const [k, req] of batch.entries()) {
+              const raw = map?.get(k);
+              if (raw && isInlineErrorText(req.text, raw)) {
+                again.push(req);
+                res = { status: "error", result: raw };
+              } else {
+                fromBatch(req, raw);
               }
             }
-            if (accepted !== null) {
-              parts[req.block][req.index] = accepted;
-              done++;
-              if (job.quality) job.quality.batchHits++;
-            } else {
-              pendingRequests.push(req);
-              if (job.quality) job.quality.fallbackBlocks++;
-            }
+            if (!again.length) return;
+            batch = again;
+          } else if (res?.status === 413 || res?.status === 422) {
+            // Batch too large or unsupported structure. Only these format
+            // failures and individual invalid entries may fall back to singles.
+            for (const req of batch) fromBatch(req);
+            return;
           }
+          failedCall(res, attempt, token, batch[0].block);
         }
-        if (done) progress(english ? `Batch · ${done} / ${requests.length} segments translated…` : `已批量翻译 ${done} / ${requests.length} 个文本片段…`);
-      } else {
-        pendingRequests.push(...batchable);
+      } finally {
+        if (service.probe === token) service.probe = null;
       }
+    }
+    for (const req of requests) {
+      if (req.mask.keep || FulltextText.label(req.text, options.langto) !== undefined) {
+        pendingRequests.push(req);
+        continue;
+      }
+      if (job.checkpoint) {
+        // Different original formulas can mask to the very same input.
+        req.key = JSON.stringify([number, req.block, req.index, texts[req.block], req.text]);
+        const cached = job.checkpoint.get(req.key);
+        if (cached !== undefined) {
+          parts[req.block][req.index] = cached;
+          done++;
+          if (job.quality) job.quality.resumed = (job.quality.resumed || 0) + 1;
+          continue;
+        }
+      }
+      batchable.push(req);
+    }
+    if (typeof api.translateBatch === "function" && batchable.length >= 2) {
+      const encoder = new TextEncoder();
+      const batches = [];
+      let cur = [], bytes = 0;
+      for (const req of batchable) {
+        const sz = encoder.encode(req.text).length;
+        if (cur.length && (cur.length >= 14 || bytes + sz > 5500)) {
+          batches.push(cur);
+          cur = [];
+          bytes = 0;
+        }
+        cur.push(req);
+        bytes += sz;
+      }
+      if (cur.length) batches.push(cur);
+      await processLimited(batches,limit,check,sendBatch);
+      if (done) progress(english ? `Batch · ${done} / ${requests.length} segments translated…` : `已批量翻译 ${done} / ${requests.length} 个文本片段…`);
     } else {
-      pendingRequests.push(...requests);
+      pendingRequests.push(...batchable);
     }
 
     async function single(request) {
@@ -572,8 +737,7 @@ var FulltextTranslation = (() => {
           // rather than inventing a position for it in the target prose.
           review("numericReview");
         }
-        parts[request.block][request.index] = result;
-        done++;
+        complete(request, result);
         progress(english ? `${done} / ${requests.length} segments translated…` : `已翻译 ${done} / ${requests.length} 个文本片段…`);
       } catch (error) {
         failure ??= error;
@@ -599,11 +763,13 @@ var FulltextTranslation = (() => {
       const id=reviewer?"builtin-"+mode:key;
       if (!services.has(id)) services.set(id,{resumeAt:0,serialUntil:0,probe:null});
       const gate=services.get(id);
-      if (gate.resumeAt>Date.now() || gate.probe) return {stop:true};
+      const cooling=()=>gate.resumeAt>Date.now() || gate.stopUntil>Date.now() ||
+        gate.serialUntil>Date.now() || !!gate.probe;
+      if (cooling()) return {stop:true};
       let reply;
       try {
         reply=await FulltextScheduler.request(()=>{
-          if (gate.resumeAt>Date.now() || gate.probe) return {stop:true};
+          if (cooling()) return {stop:true};
           return FulltextScheduler.bounded(register=>reviewer ? reviewer(passage,register) :
             api.translate(text,{...options,documentTitle:"",reviewRequest:true},register),FulltextScheduler.timeout(),check);
         },check,options.itemID);
@@ -614,7 +780,8 @@ var FulltextTranslation = (() => {
       const retry=retryInfo(reply,0);
       if (retry?.limited) {
         gate.resumeAt=Math.max(gate.resumeAt,Date.now()+retry.delay);
-        gate.serialUntil=gate.resumeAt+3000;
+        gate.serialUntil=Math.max(gate.serialUntil,gate.resumeAt+30000);
+        if(retry.long)gate.stopUntil=gate.resumeAt;
       }
       return {stop:!!(reply?.stop || !retry || retry.limited || !reply?.status)};
     }
@@ -630,5 +797,5 @@ var FulltextTranslation = (() => {
     return output;
   }
 
-  return { page, pages, close, _test: { isUntranslatedEcho, isInlineErrorText, restoreConnectors, missingDecimals } };
+  return { page, pages, begin, discard, close, _test: { isUntranslatedEcho, isInlineErrorText, restoreConnectors, missingDecimals } };
 })();

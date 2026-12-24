@@ -1,6 +1,6 @@
 # Zotero 双语全文翻译
 
-**[下载插件 3.0.0](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-3.0.0.xpi)** · [各平台识别包与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0)
+**[下载插件 3.0.1](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/zotero-bilingual-pdf-3.0.1.xpi)** · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.1)
 
 [English](README.en.md) · [图文使用指南](docs/使用指南.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
 
@@ -16,7 +16,7 @@
 
 ## 第一次使用
 
-1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-3.0.0.xpi`。
+1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-3.0.1.xpi`。
 2. 进入「设置 → 双语全文翻译」。按三步向导选择服务、识别方式与输出。译入语言默认 `zh-CN`，可在服务配置中修改。
 3. 右键一篇有本地 PDF 的文献或原始 PDF 附件，选择「全文翻译 PDF」。也可以在内置阅读器的原文上右键操作。
 
@@ -31,6 +31,14 @@
 | 用小屏读双栏文献 | 选单栏译文、单栏双语或单栏左右并排 |
 | 同时保留纯译文和对照版 | 可勾选多种格式，复用同一次翻译 |
 | 已经有交替页附件 | 右键「按设置另存 PDF（无需翻译）」或「另存为左右并排 PDF」 |
+
+## 3.0.1 的变化
+
+- 遇到限流时，同一服务的多篇论文一起等待，再逐步恢复请求。若中断提示可以复用译文，保持 Zotero 运行，在一小时内重新翻译同一原文附件。
+- 首页署名、联系信息和出版声明保留原有字体。参考文献后的作者简介按正文处理。
+- 改进了旧字体中的 °C、ε∞、μ′、μ″、反应箭头和公式编号识别，也修复了部分跨栏断句、上下标错位和 [19–23] 这类引文范围的跳转问题。
+
+**从 3.0.0 升级**　只需更新 XPI。已部署的 ONNX CPU 2.8.0 识别包可继续使用。旧附件不会自动变化，想应用修复时，请从原始 PDF 重新翻译。
 
 ## 3.0.0 的变化
 
@@ -58,7 +66,7 @@ Mac 包未经 Apple 开发者签名和公证。插件 XPI 为通用版。开发�
 
 ## 文档
 
-- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
+- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
 - [部署本地识别](local-ai/portable/使用说明.md)提供解压路径、平台选择和命令行自检方法。
 - [构建、发布与验收](docs/发布与验收.md)包含从源码构建 XPI、测试和发布清单。源码不含论文、翻译数据、用户配置和模型权重。
 - [问题处理与发版检查](docs/维护流程.md)说明如何复现反馈、检查旧版本兼容性和回退。

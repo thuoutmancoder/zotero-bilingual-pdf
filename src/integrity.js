@@ -40,6 +40,13 @@ var FulltextIntegrity = (() => {
   function suspiciousBatchPair(input, output, langto) {
     if (!/^zh(?:-|$)/i.test(langto || "")) return false;
     const source = strip(input), result = strip(output);
+    // A short section heading can accidentally inherit the next item's
+    // translation in a batch. Retry the original item on a changed number.
+    if (source.length<=96) {
+      const number=FulltextText.plain(input).trim().match(/^(\d{1,2}(?:\.\d{1,2})*)[.)]?\s+(?=[A-Z][a-zA-Z])/u);
+      const translated=result.match(/^(\d{1,2}(?:\.\d{1,2})*)[.)、]?(?=\p{Script=Han})/u);
+      if (number && translated && number[1]!==translated[1]) return true;
+    }
     return improbableFragment(input, output, langto) ||
       result.length > Math.max(24, source.length * 1.7) ||
       source.length >= 80 && result.length < source.length * .09 ||
@@ -50,8 +57,14 @@ var FulltextIntegrity = (() => {
   // citation IDs, URL components, equation references and transport
   // markers. A provider may legitimately remove trailing decimal zeros.
   function missingDecimals(input,output) {
-    const values=s=>Array.from(FulltextText.plain(s).normalize("NFKC")
-      .replace(/https?:\/\/\S+|\[[\d., –-]+\]|⟦ZFM\d+⟧/gu," ")
+    // A sentence ending in a figure number and a superscript citation
+    // does not encode a decimal measurement (e.g. Fig. 43.<sup>218</sup>).
+    const values=s=>Array.from(FulltextText.plain(s
+      // Keep a raised citation from joining the next sentence's
+      // measurement or the last stoichiometric index at a full stop.
+      .replace(/<sup>\[?\d{1,4}[a-z]?(?:[,\s–−-]+\d{1,4}[a-z]?)*\]?<\/sup>/gu," $& ")
+      .replace(/(<\/su[bp]>)\.(?=\d{1,2}H<sub>2<\/sub>O)/g,"$1·")).normalize("NFKC")
+      .replace(/https?:\s*\/\s*\/\s*[\w.-]+\.[a-z]{2,}[^\s\u3400-\u9fff，。；！？]*|\[[\d., –-]+\]|⟦ZFM\d+⟧/giu," ")
       .replace(/(?<=\d)\s*[～~–—−-]\s*(?=\d)/gu," ")
       .matchAll(/(?<![.\d])(?:[−–-]\s*)?\d{1,8}\.\d{1,8}(?!\d|\.\d)/gu),
       m=>Number(m[0].replace(/[−–]/g,"-").replace(/\s/g,"")));

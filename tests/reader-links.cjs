@@ -17,6 +17,37 @@ const guess = (rect, index=4, text="4. ConclusionsWe observed") =>
   ({type:"citation", position:{pageIndex:8,rects:[rect]}, references:[{index,text}]});
 const native = (rect, type="internal-link") =>
   ({type, source:"annotation", position:{pageIndex:8,rects:[rect]},destinationPosition:{pageIndex:9}});
+
+test("only inferred DOI self-links within a page pair are removed",()=>{
+  const twins=new Map([[8,9],[9,8]]), original=new WeakMap();
+  const chars=Array.from("Article data. See DOI:10.1234/test.56",(c,i)=>glyph(c,5+i*4));
+  const match={...native([5,18,185,30]),source:"matched"};
+  const real=native([93,19,155,29],"external-link");
+  const filter=link=>filterPage({chars,overlays:[link]}, {overlays:[real]}, original,twins).overlays;
+  assert.deepEqual(filter(match),[real]);
+  assert.deepEqual(filter({...match,destinationPosition:{pageIndex:8}}),[real]);
+  for(const l of [{...match,source:"annotation"},{...match,type:"external-link"},
+    {...match,destinationPosition:{pageIndex:7}},{...match,position:{pageIndex:8,rects:[[5,18,60,30]]}}])
+    assert.deepEqual(filter(l),[l]);
+  assert.deepEqual(filterPage({chars,overlays:[match]},null,original).overlays,[match]);
+});
+test("a suppressed footnote DOI can reuse a same-page target on the identifier alone",()=>{
+  const twins=new Map([[8,9],[9,8]]), original=new WeakMap();
+  const prefix="Details. DOI:",doi="10.1234/t-56";
+  const chars=Array.from(prefix+doi+".",(c,i)=>glyph(c,5+i*4));
+  const match={...native([5,18,185,30]),source:"matched"};
+  const parsed={source:"parsed",type:"external-link",url:"https://doi.org/10.1234%2Ft-56",
+    position:{pageIndex:8,rects:[[27,60,90,70]]}};
+  const filter=anchor=>filterPage({chars,overlays:[match,anchor]},null,original,twins,8,{}).overlays;
+  const [other,restored]=filter(parsed);
+  assert.equal(other,parsed);
+  assert.equal(restored.url,parsed.url);
+  assert.deepEqual(restored.position,{pageIndex:8,rects:[[5+4*prefix.length,20,5+4*(prefix.length+doi.length),28]]});
+  for(const url of ["https://doi.org/10.1234%2Ft-560","https://other.example/10.1234/t-56","https://doi.org/%"])
+    assert.equal(filter({...parsed,url}).length,1);
+  chars.at(-3).rect=[5,7,9,15];
+  assert.equal(filter(parsed).length,1);
+});
 function fraction(variable="π", n="4") {
   const rect=[30,14,34,28.3];
   const chars=[glyph("=",10,15), glyph(n,30,20,8,"STIX-Regular",rect),glyph(variable,34,20),

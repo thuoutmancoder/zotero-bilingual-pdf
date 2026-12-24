@@ -146,7 +146,8 @@ html[lang=en] #s3 table{line-height:1.45}
 html[lang=en] #s5 figure,html[lang=en] #s6 figure{width:68%}
 html[lang=en] :is(#s2,#s4,#s5,#s6,#s7,#s8,#s9,#s10) :is(td,th){font-size:8.9pt;line-height:1.36;padding:3.4pt 5pt}
 html[lang=en] #s9 li,html[lang=en] #s10 li{margin:3pt 0}
-html[lang=en] footer{display:none}
+#s9 :is(td,th){padding:3pt 5pt}
+footer{display:none}
 
 }
 """.replace("VERSION_NUMBER", VERSION)

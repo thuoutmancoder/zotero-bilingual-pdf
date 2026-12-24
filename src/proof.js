@@ -25,7 +25,7 @@ var FulltextProof = (() => {
   const han = /\p{Script=Han}/u;
   const count = (s,re) => (s.match(re)||[]).length;
   const text = s => FulltextText.plain(s).normalize("NFKC").replace(/\s+/gu," ");
-  const tidy = s => FulltextText.joinIndexFragments(s).normalize("NFKC").replace(/[\u00ad\u200b]/gu,"")
+  const tidy = s => FulltextText.joinIndexFragments(s).replace(/，/g,"、").normalize("NFKC").replace(/[\u00ad\u200b]/gu,"")
     .replace(/(?:https?:\/\/|www\.)[A-Za-z0-9_./?&:;+=#,~%()-]+/gi," ")
     .replace(/(?<=\d),(?=\d{3}(?!\d))/g,"").replace(/−|–|—/g,"-");
   const order = list => list.sort().join("\n");
@@ -44,6 +44,9 @@ var FulltextProof = (() => {
   function quantities(raw) {
     const s = tidy(raw.replace(/(?:19|20)\d{2}s\b/g," ").replace(/(\d)\.\s+(\d)(?=\s*(?:emu|GHz|MPa|nm|mm)\b)/g,"$1.$2"))
       .replace(/<sup>\s*(?:[°◦º]|o(?=<\/sup>\s*[CF]))\s*<\/sup>/g,"°")
+      .replace(/(?<=\d)\s*(?:at|wt)\s*[.]?\s*%/giu,"% ")
+      .replace(/(?<![°º◦A-Za-z0-9])(?:C|N|O|Si|Co|Fe|Ni|F)\s+([12]s)\b/g,
+        (match,orbital,i,t)=>/(?:[°º◦]\s*|\d\s*)$/.test(t.slice(Math.max(0,i-8),i)) ? match : "orbital"+orbital)
       .replace(/(?<=\d)\s*(?:-|~|至|到|～)\s*(?=[+-]?\s*\d)/gu," ")
       .replace(/(?<=\d)\s*-\s*(?=[+-]\s*\d)/gu," ");
     return Array.from(s.matchAll(measurements)).filter(m=>!(m[3]==="T" && /\b[12][TH]\b.{0,35}(?:phase|coordination)|\b2H\b/.test(s) || m[3]==="%" && /<\/sub>$/.test(s.slice(Math.max(0,m.index-8),m.index)))).map(m =>
@@ -54,6 +57,8 @@ var FulltextProof = (() => {
       /\b(?:he|she) (?:is|was|joined|served as)\b.{0,65}\b(?:professor|fellow|researcher|university|institute)\b/i.test(s);
   }
   function conflict(s) {
+    s=s.replace(/\bpermittivity\s*(?:\/|and)\s*permeability\s*\(\s*[εϵ][′″'’”]*\s*(?:\/|and)\s*μ[′″'’”]*\s*\)/gi," ")
+      .replace(/\bpermeability\s*(?:\/|and)\s*permittivity\s*\(\s*μ[′″'’”]*\s*(?:\/|and)\s*[εϵ][′″'’”]*\s*\)/gi," ");
     return /\bpermeability\s*[(（]?\s*[εϵ](?:[′″'’”~]|\s*[,，)])/i.test(s) ||
       /\bpermittivity\s*[(（]?\s*μ(?:[′″'’”~]|\s*[,，)])/i.test(s) ||
       /[ϵε].{0,26}(?:and|,).{0,4}μ.{0,36}(permittivity|permeability)\s*and\s*(?:(?:complex|relative|effective)\s+){0,2}\1\b/i.test(s) ||
@@ -86,8 +91,8 @@ var FulltextProof = (() => {
   // triple prime to three. Preserve the entire run, including a possible
   // intervening subscript. Counting individual glyphs loses the owner.
   function primeTerms(s) {
-    if (!/[′″‴ʹ'’"”]/u.test(s)) return [];
-    const flat=tidy(s).replace(/<sup>\s*([′ʹ'’"”]{1,6})\s*<\/sup>/gu,"$1");
+    if (!/[′″‴ʹʺ'’"”]/u.test(s)) return [];
+    const flat=tidy(FulltextText.componentPrimes(s)).replace(/<sup>\s*([′ʹ'’"”]{1,6})\s*<\/sup>/gu,"$1");
     const rx=/([α-ωΑ-Ω]|(?<![A-Za-z])[A-Za-z])(?:\s*<sub>([^<>]{1,18})<\/sub>)?\s*([′ʹ'’"”]+)(?:\s*<sub>([^<>]{1,18})<\/sub>)?/gu;
     const terms=[];
     for (const [,base,before,marks,after] of flat.matchAll(rx)) {
@@ -106,7 +111,7 @@ var FulltextProof = (() => {
     if (conflict(en)) issues.push("source");
     if (/(?:\b[CNOS]––[CNOS]\b|,––)/.test(en) && /(?:\b[CNOS]––[CNOS]\b|[,，]––)/.test(zh)) issues.push("bond");
     if (ionWarnings(source,draft)) issues.push("charge");
-    if (/[εϵμµ]/u.test(source) && /[′″‴ʹ'’"”]/u.test(source+draft)) {
+    if (/[εϵɛμµ]/u.test(source) && /[′″‴ʹʺ'’"”]/u.test(source+draft)) {
       const components=s=>primeTerms(s).filter(v=>/^[εμ]/u.test(v));
       if (order(components(source))!==order(components(draft))) issues.push("prime");
     }
@@ -122,7 +127,7 @@ var FulltextProof = (() => {
           /\bprofessor\b/i.test(en) && !/教授/.test(zh)) issues.push("bio");
     }
     const tail = zh.trim().replace(/(?:\[[\d,–−-]+\]|[。.!！？])\s*$/u,"");
-    if (words >= 7 && /[.!?]\s*$/.test(en) &&
+    if (words >= 7 && /[.!?]\s*$/.test(en) && !/(?:饱和|缓和|温和|中和|涉及|提及|波及|普及)$/.test(tail) &&
         (/(?:和|与|及|而|分别|通过|所示的|包括|其中|由于|随后|从而|则为|[，、（(])$/.test(tail) ||
          !/[。！？.!?]$/.test(zh.trim()) && /(?:的|为|并|由|在)$/.test(tail) && !/(?:存在|行为|认为|均为目标的)$/.test(tail))) issues.push("tail");
     if (words>=18 && (prose<words*.38 && zh.length<en.length*.19 || words>70 && prose<words*.22) &&
@@ -161,7 +166,7 @@ var FulltextProof = (() => {
   }
   function exponentUnits(s) {
     const raw=tidy(s);
-    const re=/(?<![A-Za-z])([cmnμµk]?m|[kmμµ]?g|[mμµnp]?s|[kM]?J|mol|K|eV|Oe|T)\s*<sup>\s*([+-]?\s*\d{1,2})\s*<\/sup>/gu;
+    const re=/(?<![A-Za-z'’])([cmnμµk]?m|[kmμµ]?g|[mμµnp]?s|[kM]?J|mol|K|eV|Oe|T)\s*<sup>\s*([+-]?\s*\d{1,2})\s*<\/sup>/gu;
     return Array.from(raw.matchAll(re),m=>token(m[1])+"^"+Number(token(m[2])));
   }
   const polarity = /未(?:能|见|发生|观察|改变|检测|出现|升高|降低|增加|减少|达到|超过)|无法|不能|不会|没有|不存在|并非|不变|无明显|不(?:能|再|会|发生|改变|导致|显著|增加|减少|升高|降低|完全)/;

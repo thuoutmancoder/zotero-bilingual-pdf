@@ -1,4 +1,4 @@
-# Windows x64 · 3.0.0 试用
+# Windows x64 · 3.0.1 试用
 
 适用于 Intel 或 AMD 处理器的 Windows 10 或 11 x64 电脑，需支持 x86-64-v2。第 12 代酷睿 i7 搭配独显与单核显电脑使用同一包。统一通过 CPU 识别，无须配置显卡或安装 Python。Windows ARM64 请使用单独的原生包。
 

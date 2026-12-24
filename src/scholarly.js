@@ -64,7 +64,7 @@ var FulltextScholarly = (() => {
           else ambiguousEMA=true;
         }
       }
-      if (/\bdelta value\s*\(\|Δ\|\)/i.test(source)) deltaDefinition=true;
+      if (/\bdelta value\s*\(\|Δ\|\)/i.test(source) || /\|Δ\|\s*(?:[≤<]\s*0[.]|=\s*\|)/.test(source)) deltaDefinition=true;
       if (/\bdelta value\s*\((?!\|Δ\|)/i.test(source)) ambiguousDelta=true;
       for (const m of source.matchAll(/\(([A-Z][A-Za-z-]{1,9})\)/g)) {
         const abbr = m[1];
@@ -207,6 +207,11 @@ var FulltextScholarly = (() => {
     }
     if (dict?.deltaMagnitude && /\bdelta value spectra?\b/i.test(folded)) {
       s=s.replace(/delta值谱/gi," |Δ| 值谱");
+    }
+    if(dict?.deltaMagnitude && ![...custom.keys()].some(k=>/\bdelta\b/i.test(k))){
+      if(/\bdelta values?\b/i.test(folded))s=s.replace(/(?<![A-Za-z-])delta\s*值(?![（(]\|?Δ)/gi," |Δ| 值");
+      if(/\bdelta[- ]function method\b/i.test(folded) && /\bimpedance\b/i.test(folded))
+        s=s.replace(/(?<![A-Za-z-])delta\s*函数(?:方法|法)/gi," Δ 函数法");
     }
     if (/\bdelta\b/i.test(folded) && /Δ/.test(source)) {
       s = s.replace(/delta(?:值)?[（(](\|?Δ\|?)[)）]/gi, (all,d) => source.includes(d) ? " "+d+" " : all)
@@ -355,6 +360,10 @@ var FulltextScholarly = (() => {
   }
 
   function subscripts(source, value) {
+    if (/[εϵɛμµ](?:<sub>[^<>]{1,12}<\/sub>)?[ʹʺ′″‴]/u.test(source)) {
+      source=FulltextText.componentPrimes(source);
+      value=FulltextText.componentPrimes(value);
+    }
     if (/[εμ][′″]/u.test(source) && /[εμ]/u.test(value)) value=complexComponents(source,value);
     const text = strip(source);
     if (/\b(?:scattering|S)[- ]parameters?\b/i.test(text)) {
@@ -487,10 +496,36 @@ var FulltextScholarly = (() => {
   function typography(source,value) {
     const flat = strip(source);
     let s = value;
+    // A caption prefix may be stripped even though its exact index
+    // survives. Never prepend a guessed number or duplicate an existing label.
+    const caption=flat.match(/^(Fig(?:ure)?|Table)\.?\s*(S?\d{1,3})(?:[.:]?\s)/i);
+    if(caption && new RegExp("^"+caption[2]+"[.:：]?\\s+").test(s))
+      s=(/^T/i.test(caption[1])?"表":"图")+s;
+    // Keep an ion charge distinct from the orbital that follows it.
+    if(/<\/sup>\s+\d[spdf]\b/i.test(source))
+      s=s.replace(/([A-Z][a-z]?<sup>\d?[+−-]<\/sup>)(\d[spdf])(?=<sub>|\b)/g,
+        (all,a,b)=>source.includes(a+" "+b)?a+" "+b:all);
+    // Preserve the separation of a unit from a chemical formula. A
+    // different SI prefix or an identifier is not evidence of a boundary.
+    s=s.replace(/(?<![\d.A-Za-z])(\d{1,6}(?:\.\d{1,7})?)\s*(mol|mg|nm|mm|mL|g|%)(?=([A-Z][a-z]?))/gu,
+      (all,num,unit,sym)=>new RegExp("(?<![A-Za-z0-9.])"+quote(num)+"\\s*"+unit+"\\s+(?:of\\s+(?:the\\s+)?)?"+sym).test(flat)
+        ? num+(unit==="%"?"":" ")+unit+" ":all);
+    s=s.replace(/(\d\s*(?:wt|at)\s*\.?\s*%)(?=[A-Z])/gu,"$1 ");
+    s=s.replace(/(?<![\d.A-Za-z])(\d{1,6}(?:\.\d{1,7})?)\s*(nm|mm|μm)(?=([A-Z][a-z]?)<sub>\d)/gu,
+      (all,num,unit,sym)=>new RegExp("(?<![A-Za-z0-9.])"+quote(num)+"\\s*"+unit+"\\b").test(flat) &&
+        source.includes(sym+"<sub>") ? num+" "+unit+" " : all);
     // Retain sample identifiers and avoid inserting a space in e.g. A50mL.
     s = s.replace(/(?<![A-Za-z0-9.])(\d{1,7}(?:\.\d{1,8})?)(mL|μL|GHz|MHz|kHz|kPa|MPa|GPa|ps|ns|eV|dB|°C)(?![A-Za-z0-9])/gu,
       (all,x,u) => new RegExp("(?<![\\d.])"+quote(x)+"\\s*"+u+"(?![A-Za-z])").test(flat) ? x+" "+u : all);
     if (/°\s*C|℃/.test(flat)) {
+      // Restore a lost degree only for the same numeric quantity and
+      // unit in the source. Do not reinterpret a C-rate in a mixed list.
+      const sourceUnits=flat.replace(/℃/g,"°C");
+      s=s.replace(/(?<![A-Za-z0-9.])(\d{1,5}(?:\.\d+)?)\s*C(?![A-Za-z0-9])/gu,(all,n)=>{
+        const prefix="(?<![A-Za-z0-9.])"+quote(n)+"\\s*";
+        return new RegExp(prefix+"°\\s*C\\b").test(sourceUnits) && !new RegExp(prefix+"C\\b").test(sourceUnits)
+          ? n+" °C" : all;
+      });
       s=s.replace(/(@[A-Z][A-Za-z]{1,10})\s*(\d{2,4})\s*°C\b/g,
         (all,a,n) => new RegExp(quote(a)+"\\s+"+n+"\\s*°C\\b").test(flat) ? a+" "+n+" °C" : all);
     }

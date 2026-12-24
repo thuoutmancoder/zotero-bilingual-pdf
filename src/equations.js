@@ -810,6 +810,267 @@ var FulltextEquations = (() => {
     return [l, t, r, b];
   }
 
+  // A PDF can paint one radical as two overlapping rows, or two tightly
+  // stacked numbered expressions with overlapping font boxes. Resolve
+  // ownership before planning any erase rectangles. A proposed change
+  // must decode every affected expression and the original printed tags.
+  function resolveOverlaps(bands,layout,blocked,obstacles,forbidden,width,height) {
+    if(!layout.mathInk?.print?.length || typeof FulltextPrintedMath==="undefined" ||
+        !bands.length || bands.length>64)return;
+    const eligible=b=>b.lines.length && !b.form && !b.bitmapRegion && b.size>0 &&
+      !b.lines.some(l=>blocked.has(l) || l.ocr || l.rotation);
+    const intersects=(a,b)=>overlapArea(a.fullRect,b.fullRect)>1;
+    // In a stack of displays a numerator can attach to the preceding
+    // expression and a tall bracket to its neighbour. Pairwise edits
+    // would leave a partial formula. Use independent *positions* only,
+    // never the recognizer's text. Commit a whole chain or none of it.
+    const regions=[...new Map((layout.equationRegions||layout.regions||[])
+      .filter(q=>q.role==="formula" && q.rect?.length===4).map(q=>[q.rect.join(),q.rect])).values()];
+    function reassign(chain){
+      if(chain.length<3 || chain.length>8 || !chain.every(b=>eligible(b) && b.numberRect))return;
+      const edge=chain[0].numberRect[2],tags=new Set(chain.flatMap(b=>b.numberLines||[]));
+      const occupied=new Set(),plans=[];
+      for(const band of chain){
+        const [,top,r,bottom]=band.numberRect,em=band.size;
+        if(Math.abs(r-edge)>em)return;
+        const candidates=regions.filter(([x,t,R,d])=>Math.abs(band.eqRect[0]-x)<em*3.5 &&
+          R<=r && t<=bottom && d>=top-em*.35 && R-x>3*em && d-t<6*em);
+        if(candidates.length!==1)return;
+        const [rect]=candidates;
+        const inside=([x,y,X,Y])=>(x+X)/2>=rect[0]-.5 && (x+X)/2<=rect[2]+.5 &&
+          (y+Y)/2>=rect[1]-.5 && (y+Y)/2<=rect[3]+.5;
+        const lines=layout.lines.filter(l=>!tags.has(l) && l.rect && inside(l.rect));
+        if(!lines.some(l=>l.text.includes("=")) ||
+            lines.some(l=>blocked.has(l) || l.ocr || l.rotation || occupied.has(l)))return;
+        for(const l of lines)occupied.add(l);
+        const marks=(layout.mathInk.marks||[]).map(m=>m.slice(1)).filter(inside);
+        const eqRect=unionRects([rect,...lines.map(l=>l.rect),...marks]);
+        if(eqRect[0]<rect[0]-em || eqRect[2]>rect[2]+em || eqRect[1]<rect[1]-em || eqRect[3]>rect[3]+em)return;
+        plans.push({...band,lines,eqRect,nativeRect:eqRect,fullRect:unionRects([eqRect,band.numberRect]),fragmented:false});
+      }
+      // A centred folio below the last equation belongs to the footer.
+      const folio=l=>/^\d{1,7}$/.test(l.text) && l.rect[1]>height*.94 &&
+        Math.abs(l.rect[0]+l.rect[2]-width)<width*.045 && plans.every(q=>q.fullRect[3]<l.rect[1]);
+      if(chain.some(b=>b.lines.some(l=>!occupied.has(l) && !folio(l))))return;
+      const others=obstacles.concat(forbidden.map(r=>r.rect),bands.filter(b=>!chain.includes(b)).map(b=>b.fullRect));
+      for(const plan of plans){
+        const walls=others.concat(plans.filter(p=>p!==plan).map(p=>p.fullRect));
+        if(walls.some(r=>overlapArea(r,plan.fullRect)>.25))return;
+        const eraseRect=clampEraseRect(plan.fullRect,walls,width,height);
+        const result=FulltextPrintedMath.project({...plan,eraseRect},layout);
+        if(!result || result.extra?.length || !displaySource(null,result.latex))return;
+      }
+      for(const [i,band] of chain.entries())Object.assign(band,plans[i]);
+    }
+    if(regions.length>=3 && bands.length>=3){
+      const unseen=new Set(bands);
+      for(const seed of unseen){
+        const chain=[seed];
+        unseen.delete(seed);
+        for(const a of chain)for(const b of unseen)if(intersects(a,b)){
+          chain.push(b);unseen.delete(b);
+        }
+        if(chain.length>=3)reassign(chain);
+      }
+    }
+    // Font ascent/descent is not visible ink. Clip only a small sliver of
+    // vertical padding, never a glyph centre or a printed rule. The full
+    // expression must still be independently recovered afterwards.
+    function trimPadding(b,fences){
+      const [x,t,X,d]=b.fullRect;
+      const bounds=clampEraseRect(b.fullRect,fences,width,height);
+      const y=Math.max(t,bounds[1]),Y=Math.min(d,bounds[3]);
+      if(y===t && Y===d)return b;
+      if(y-t>b.size*.21 || d-Y>b.size*.21 || Y-y<b.size || bounds[0]>x || bounds[2]<X)return b;
+      const lost=c=>c>=t && c<=d && (c<y || c>Y);
+      if([...b.lines,...(b.numberLines||[])].some(l=>l.glyphBoxes?.some(g=>lost((g[2]+g[4])/2))) ||
+          layout.mathInk.rules?.some(([l,v,r])=>l<X && r>x && lost(v)))return b;
+      const crop=r=>[r[0],Math.max(y,r[1]),r[2],Math.min(Y,r[3])];
+      return {...b,fullRect:[x,y,X,Y],eqRect:crop(b.eqRect),nativeRect:crop(b.nativeRect||b.eqRect)};
+    }
+    // The left operand of a long unnumbered display may be printed
+    // at the end of its introductory sentence. Read it for the formula
+    // description only. Leave the paragraph and its translation intact.
+    for(const a of bands){
+      if(a.numberRect || !eligible(a) || a.lines.length!==1 ||
+          !/^\s*=\s*√.+×\s*$/u.test(a.lines[0].text))continue;
+      const i=layout.lines.indexOf(a.lines[0]),prev=layout.lines[i-1],em=a.size;
+      const head=prev?.text.match(/\b(?:expressed|written|defined|given)\s+as\s+([A-Za-zα-ω])$/u);
+      if(!head || !blocked.has(prev) || prev.identifier || prev.tableCell || prev.rotation ||
+          prev.glyphBoxes?.at(-1)?.[0]!==head[1] || Math.abs(prev.rect[0]-a.fullRect[0])>.45*em ||
+          a.fullRect[1]-prev.rect[3]<0 || a.fullRect[1]-prev.rect[3]>em)continue;
+      const parts=[a.lines[0]];
+      for(const l of layout.lines.slice(i+1,i+20)){
+        if(!l.equation || blocked.has(l) || l.ocr || l.rotation || l.rect[0]<a.eqRect[2]-.12*em ||
+            l.rect[2]>prev.rect[2]+em*.25 || Math.abs(l.rect[3]-a.eqRect[3])>em*2.2)break;
+        parts.push(l);
+      }
+      const citation=parts.at(-1).text.match(/\.<sup>(\d{1,3})<\/sup>$/);
+      if(parts.length<4 || !citation || !parts.some(l=>/^(?:ffi){3,}$/.test(l.text)) ||
+          !parts.some(l=>/^[pqr√]$/.test(l.text)))continue;
+      const rect=unionRects(parts.map(l=>l.rect));
+      rect[1]=Math.max(rect[1],prev.rect[3]+.5);
+      const walls=obstacles.concat(forbidden.map(r=>r.rect),bands.filter(b=>b!==a).map(b=>b.fullRect));
+      if(walls.some(r=>overlapArea(r,rect)>.25))continue;
+      const trial={...a,lines:parts,eqRect:rect,fullRect:rect,nativeRect:rect,
+        leadingVariable:head[1],trailingCitation:citation[1],eraseRect:clampEraseRect(rect,walls,width,height)};
+      const parsed=FulltextPrintedMath.project(trial,layout);
+      if(parsed && !parsed.extra?.length && displaySource(null,parsed.latex))Object.assign(a,trial);
+    }
+    for(const a of bands.slice()){
+      if(!bands.includes(a) || !eligible(a))continue;
+      const peers=bands.filter(b=>b!==a && intersects(a,b));
+      if(!peers.length && a.numberRect){
+        const fences=obstacles.concat(bands.filter(b=>b!==a).map(b=>b.fullRect),forbidden.map(r=>r.rect));
+        const proposed=trimPadding(a,fences);
+        if(a!==proposed){
+          const eraseRect=clampEraseRect(proposed.fullRect,fences,width,height);
+          const result=FulltextPrintedMath.project({...proposed,eraseRect},layout);
+          if(result && !result.extra?.length && displaySource(null,result.latex))Object.assign(a,proposed);
+        }
+      }
+      if(peers.length!==1)continue;
+      const b=peers[0];
+      if(!eligible(b) || a.fullRect[1]>b.fullRect[1] ||
+          bands.some(z=>z!==a && z!==b && intersects(b,z)))continue;
+      const all=[...new Set([...a.lines,...b.lines])];
+      const others=bands.filter(z=>z!==a && z!==b).map(z=>z.fullRect);
+      const fences=obstacles.concat(others,forbidden.map(r=>r.rect));
+      function complete(proposal,sibling) {
+        if(!proposal.lines.length || fences.some(o=>overlapArea(o,proposal.fullRect)>.25))return false;
+        const eraseRect=clampEraseRect(proposal.fullRect,sibling?[...fences,sibling.fullRect]:fences,width,height);
+        const result=FulltextPrintedMath.project({...proposal,eraseRect},layout);
+        return result && !result.extra?.length && displaySource(null,result.latex);
+      }
+      if(!a.numberRect || !b.numberRect){
+        // The floating roof must contain a radical and no independent
+        // relation. Alternatively two unnumbered guesses must share ink.
+        const extra=a.numberRect?b:a, main=extra===b?a:b;
+        const roof=main.numberRect && extra.lines.some(l=>l.text.includes("√")) &&
+          extra.lines.some(l=>l.mathExtOnly) &&
+          extra.lines.every(l=>!/[=≜≈<>≤≥⇌→]/.test(l.text.replace(/<\/?su[bp]>/g,""))) &&
+          extra.fullRect[0]>=main.fullRect[0]-1 && extra.fullRect[2]<=main.fullRect[2]+1 &&
+          extra.fullRect[3]<main.numberRect[1];
+        const shared=!main.numberRect && a.lines.filter(l=>b.lines.includes(l)).length>=2;
+        const reaction=!main.numberRect && [a,b].every(z=>z.lines.some(l=>/[−-]{2,}→/.test(l.text))) &&
+          Math.abs(a.fullRect[3]-b.fullRect[3])<Math.max(a.size,b.size)*.28 &&
+          all.some(l=>/(?:[<>≤≥]\s*)?\d{2,4}.*°C/.test(l.text));
+        const continued=main===b && main.numberRect && all.length===2 && a.lines[0].text.trim().endsWith("=") &&
+          b.lines[0].text.includes("=") && Math.abs(a.eqRect[0]-b.eqRect[0])<main.size*.5 &&
+          Math.abs(a.eqRect[2]-b.numberRect[2])<main.size*.5 && a.eqRect[3]<b.numberRect[1];
+        if(!roof && !shared && !reaction && !continued)continue;
+        const fullRect=unionRects([a.fullRect,b.fullRect]),eqRect=unionRects([a.eqRect,b.eqRect]);
+        const combined={...main,lines:all,eqRect,nativeRect:eqRect,fullRect};
+        if(!complete(combined))continue;
+        Object.assign(main,combined);
+        bands.splice(bands.indexOf(extra),1);
+        continue;
+      }
+      // A small bounding-box overlap between consecutive printed tags
+      // may hide the start of the next fraction. Only split in the overlap
+      // interval. Do not discard a line or accept a one-sided match.
+      const em=Math.max(a.size,b.size),top=b.fullRect[1],bottom=a.fullRect[3];
+      if(bottom-top>em*1.35 || top<a.numberRect[3] || bottom>b.numberRect[1] ||
+          Math.abs(a.numberRect[2]-b.numberRect[2])>em || Math.abs(a.size-b.size)>em*.23)continue;
+      // A centred numerator may have joined the previous display, while
+      // the next one starts at the equals sign to the left of its rule.
+      // Move a single isolated row only if both full parses then succeed.
+      const tail=a.lines.filter(l=>l.rect[3]>top && l.rect[1]>a.numberRect[3] &&
+        !b.lines.includes(l) && !/[=≈≜→]/.test(l.text));
+      if(tail.length===1 && a.lines.length>1){
+        const [x,t,r,d]=tail[0].rect,rest=a.lines.filter(l=>l!==tail[0]);
+        const end=Math.max(a.numberRect[3],...rest.map(l=>l.rect[3]));
+        const belongs=(l,y,R)=>l<=x+.2 && R>=r-.2 && Math.abs(l+R-x-r)<em*.32 &&
+          y>d-.12*em && y<d+em*.43 && y>top && R-l>em*3 && R<=b.eqRect[2]+em*.22;
+        if(end<t-em*.24 && t<top && t>top-1.4*em && b.lines.some(l=>l.text.includes("=") &&
+            l.rect[2]<x && l.rect[1]<d) &&
+            (layout.mathInk.marks?.some(([s,l,y,R,Y])=>s==="frac" && belongs(l,(y+Y)/2,R)) ||
+             layout.mathInk.rules?.some(rule=>belongs(...rule)))) {
+          const high=a.eqRect.slice(),low=unionRects([b.eqRect,tail[0].rect]);
+          high[3]=end;
+          const u={...a,lines:rest,eqRect:high,nativeRect:high,fullRect:unionRects([high,a.numberRect])};
+          const v={...b,lines:[tail[0],...b.lines],eqRect:low,nativeRect:low,fullRect:unionRects([low,b.numberRect])};
+          if(complete(u,v) && complete(v,u)){Object.assign(a,u);Object.assign(b,v);continue;}
+        }
+      }
+      for(const ratio of [.5,.25,.75]){
+        const mid=top+(bottom-top)*ratio;
+        const cut=(rect,below)=>{
+          const r=rect.slice();
+          if(below)r[1]=Math.max(r[1],mid+.35);
+          else r[3]=Math.min(r[3],mid-.35);
+          return r;
+        };
+        const pair=[a,b].map((v,k)=>{
+          const below=k===1,eqRect=cut(v.eqRect,below);
+          const lines=all.filter(l=>((l.rect[1]+l.rect[3])/2>=mid)===below);
+          return trimPadding({...v,lines,eqRect,nativeRect:eqRect,fullRect:cut(v.fullRect,below)},fences);
+        });
+        if(pair.some((v,i)=>v.lines.some(l=>!(i?b:a).lines.includes(l) && !l.mathExtOnly)) ||
+            !complete(pair[0],pair[1]) || !complete(pair[1],pair[0]))continue;
+        Object.assign(a,pair[0]);
+        Object.assign(b,pair[1]);
+        break;
+      }
+    }
+  }
+
+  // The final syllable of a hyphenated word may share its line with a
+  // complete parenthesized definition. The prose belongs to an independent
+  // text block. Project just the closed formula, including the small roof
+  // fragments on later lines, only if every piece of its ink is accounted for.
+  function inlineDefinitions(bands,layout,blocked,obstacles,forbidden,width,height) {
+    const lines=layout.lines,ink=layout.mathInk;
+    if (!ink?.roofs?.length || !lines?.length) return;
+    const assigned=new Set(bands.flatMap(b=>[...b.lines,...(b.numberLines||[])]));
+    const unsafe=l=>blocked.has(l) || assigned.has(l) || l.ocr || l.rotation || !l.rect;
+    for(let i=1;i<lines.length;i++){
+      const head=lines[i],prev=lines[i-1],g=head.glyphBoxes,em=head.size;
+      if (!g?.length || unsafe(head) || !(em>0) || !prev.rect || !/[a-z]{3,}[-‐]$/.test(prev.text))continue;
+      const prefix=head.text.match(/^([a-z]{2,}\s+([α-ωΑ-Ω]))\s+(\(\2\s*=.*[√\u0305].*)$/u);
+      if(!prefix)continue;
+      const j=g.findIndex(([c])=>c==="(");
+      if(j<2 || g.slice(0,j).map(v=>v[0]).join("")!==prefix[1].replace(/\s/g,"") ||
+         g[j][1]-g[j-1][3]<.18*em || !layout.blocks?.some(b=>b.rect &&
+           Math.abs(b.rect[2]-g[j-1][3])<.25 && Math.abs(b.rect[3]-g[0][4])<em*.25 &&
+           b.text?.trim().endsWith(prefix[1]))) continue;
+      const left=g[j][1],base=g[j][4],tail=[];
+      for(let k=i+1;k<Math.min(i+33,lines.length);k++){
+        const l=lines[k];
+        if(unsafe(l) || !l.equation || l.rect[0]<left || l.rect[1]>base+.7*em ||
+            l.rect[1]<base-4*em || l.rect[3]>base+em)break;
+        tail.push(l);
+        if(/^\)[.,;]?$/.test(l.text.trim()))break;
+      }
+      const last=tail.at(-1);
+      if(!last || !/^\)[.,;]?$/.test(last.text.trim()) || last.rect[2]-left<6*em)continue;
+      const part={...head,text:prefix[3],glyphBoxes:g.slice(j)};
+      part.rect=unionRects(part.glyphBoxes.map(g=>g.slice(1)));
+      const rect=unionRects([part,...tail].map(l=>l.rect));
+      // Composite radical fonts extend above their painted roof. The
+      // preceding paragraph provides a hard lower bound for the top edge.
+      rect[1]=Math.max(rect[1],prev.rect[3]+.5);
+      if(rect[1]>=rect[3] || rect[2]>last.rect[2]+.25 || rect[0]<left-.25 ||
+         !ink.roofs.some(([x,y,X])=>x>=left && X<=rect[2]+.25 && y>=rect[1] && y<base) ||
+         forbidden.some(o=>o.rect && overlapArea(o.rect,rect)>.1))continue;
+      const others=obstacles.concat(bands.map(b=>b.fullRect));
+      if(others.some(o=>overlapArea(o,rect)>.1))continue;
+      const eraseRect=clampEraseRect(rect,others,width,height);
+      const band={lines:[part,...tail],number:"",numberLines:[],size:em,fullRect:rect,
+        eqRect:rect,nativeRect:rect,box:eraseRect.slice(),eraseRect};
+      const view=FulltextPrintedMath.project(band,{...layout,lines:lines.filter(l=>l!==head)});
+      if(!view?.latex || view.extra.length || !view.latex.includes("\\sqrt"))continue;
+      const latex=displaySource(null,view.latex);
+      if(!latex)continue;
+      band.lines[0]=head;
+      band.impression=view;
+      band.physicalLatex=latex;
+      bands.push(band);
+      band.lines.forEach(l=>assigned.add(l));
+      i+=tail.length;
+    }
+  }
+
   function extractDisplayEquations(layout) {
     const width = layout?.width || 612;
     const height = layout?.height || 792;
@@ -826,8 +1087,26 @@ var FulltextEquations = (() => {
     }
     for (const line of layout.refLines || []) blockLines.add(line);
     const obstacles = blocks.map(b => b.rect).filter(r => Array.isArray(r) && r.length === 4);
+    // A reaction at the top of a column can be labelled as a header.
+    // Override only a close, single-line box below the running head, and
+    // only after both the chemical grammar and the printed slots agree.
+    function reactionHeader(r) {
+      if(r.role!=="header" || !r.rect || !layout.mathInk?.print?.length ||
+         r.rect[1]<height*.06 || r.rect[1]>height*.14 || typeof FulltextPrintedMath==="undefined")return false;
+      const touched=lines.filter(l=>l.rect && overlapArea(l.rect,r.rect)>1);
+      if(touched.length!==1)return false;
+      const [l]=touched,rect=l.rect;
+      if(!l.equation || l.ocr || blockLines.has(l) || !l.glyphBoxes?.length || !/[⇌↔→]/.test(l.text) ||
+         !FulltextText.isChemicalReaction?.(l.text) || !r.rect.every((x,i)=>Math.abs(x-rect[i])<=l.size) ||
+         obstacles.some(o=>overlapArea(o,rect)>.1))return false;
+      const band={fullRect:rect,eqRect:rect,eraseRect:clampEraseRect(rect,obstacles,width,height),
+        size:l.size,lines:[l],number:""};
+      const view=FulltextPrintedMath.project(band,layout);
+      return !!(view && !view.extra.length && displaySource(null,view.latex));
+    }
     const forbiddenRegions = regions.filter(r =>
-      /^(?:image|chart|picture|figure|table|caption|reference|header|footer|page_number)$/i.test(r?.role || ""));
+      /^(?:image|chart|picture|figure|table|caption|reference|header|footer|page_number)$/i.test(r?.role || "") &&
+      !reactionHeader(r));
     const ppFormulas = regions.filter(r => r?.role === "formula" && typeof r.latex === "string" && r.latex.trim());
 
     const plain = l => typeof FulltextText?.plain === "function"
@@ -1197,6 +1476,45 @@ var FulltextEquations = (() => {
       }
     }
 
+    // Two individually valid OCR margins can overlap one another in
+    // the white space between consecutive displays. Resolve both before
+    // clamping their erasers. Never shrink a native glyph or a tag.
+    for(const {band:a,rect:r} of nativeBands)for(const {band:b,rect:s} of nativeBands){
+      if(!a.numberRect || !b.numberRect || a===b || r[3]>=s[1] ||
+         a.fullRect[3]<b.fullRect[1] || !overlapArea(a.fullRect,b.fullRect))continue;
+      const end=Math.max(r[3],a.numberRect[3]), start=Math.min(s[1],b.numberRect[1]);
+      if(start-end<1.1 || a.lines.some(l=>l.rect[3]>end+.1) || b.lines.some(l=>l.rect[1]<start-.1))continue;
+      const cut=(end+start)/2;
+      a.fullRect[3]=Math.min(a.fullRect[3],cut-.5);
+      b.fullRect[1]=Math.max(b.fullRect[1],cut+.5);
+      a.eqRect[3]=Math.min(a.eqRect[3],a.fullRect[3]);
+      b.eqRect[1]=Math.max(b.eqRect[1],b.fullRect[1]);
+    }
+
+    // A long radical can put the equation number on a lower baseline.
+    // Its roof and the numerator then form a second, unnumbered band.
+    // Recover it only with a physical fraction/radical rule bridging the
+    // two pieces and no competing display or translated text in the gap.
+    for(const extra of bands.slice()){
+      if(extra.number || !extra.lines.length || !layout.mathInk?.rules?.length ||
+         !extra.lines.some(l=>/[√∑∫]/.test(plain(l))) ||
+         extra.lines.some(l=>/[=≈≜⇌→]/u.test(plain(l)) || l.tableCell || l.identifier ||
+            l.ocr || l.rotation || blockLines.has(l) || layout.refLines?.includes(l)))continue;
+      const [x,y,X,Y]=extra.fullRect;
+      const matches=bands.filter(b=>b.numberRect && b.lines.some(l=>/[=≈≜]/.test(plain(l))) &&
+        x>=b.eqRect[0]-1 && X<=b.eqRect[2]+1 && b.numberRect[1]>=Y &&
+        b.numberRect[1]-Y<=b.size*2 && b.eqRect[1]<Y && b.eqRect[3]>Y &&
+        layout.mathInk.rules.some(([l,t,r])=>l>=x-1 && l<X+1 && r>x &&
+          t>=y-.5 && t<=Y+b.size*.45 && (r>X+1 || Math.abs(t-Y)<b.size*.4)));
+      if(matches.length!==1)continue;
+      const band=matches[0],rect=unionRects([band.fullRect,extra.fullRect]);
+      if(obstacles.some(o=>overlapArea(o,rect)>1) || forbiddenRegions.some(o=>overlapArea(o.rect,rect)>.5) ||
+         bands.some(o=>o!==band && o!==extra && overlapArea(o.fullRect,rect)>1))continue;
+      band.lines=[...new Set([...band.lines,...extra.lines])];
+      band.eqRect=band.nativeRect=unionRects([band.eqRect,extra.eqRect]);
+      band.fullRect=rect;
+      bands.splice(bands.indexOf(extra),1);
+    }
     bands.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
     const filteredBands = bands.filter(band => !forbiddenRegions.some(r => overlapArea(band.fullRect, r.rect) > 0) &&
       !band.lines.some(l => l.tableCell || l.identifier || layout.refLines?.includes(l)));
@@ -1217,7 +1535,8 @@ var FulltextEquations = (() => {
             X<=band.numberRect[2]+em*.2 && line.equation && x>=l-em && x<r+em*.5;
           return Math.min(b,Y)-Math.max(t,y)>.18*Math.min(em,Y-y) &&
             (wrapped || (Math.min(r,X)-Math.max(l,x)>0 && x>=l-width*.18 &&
-              X<=r+width*.21 && nonMathWords(plain(line))<2)) &&
+              X<=r+width*.21 && (nonMathWords(plain(line))<2 ||
+                line.splitDisplay && band.numberRect && X<=band.numberRect[2]+em*.2))) &&
             !forbiddenRegions.some(f=>overlapArea(f.rect,line.rect)>.5);
         });
         if(!extra.length)break;
@@ -1227,6 +1546,44 @@ var FulltextEquations = (() => {
         band.fullRect=unionRects([band.fullRect,band.eqRect]);
         band.fragmented=true;
       }
+    }
+    // A two-row display can also be split immediately BEFORE a product
+    // or sum. The top has the only relation, the bottom the only tag.
+    // Require an enclosing formula region, a printed leading operator
+    // followed by a radical, and a clear interval free of other content.
+    if(layout.mathInk?.print?.length)for(const top of filteredBands.slice()){
+      if(top.number || !top.lines.length || top.form || top.bitmapRegion ||
+         top.lines.some(l=>blockLines.has(l) || l.ocr || l.rotation))continue;
+      const [x,y,X,Y]=top.eqRect,em=top.size;
+      const within=(g,[a,b,c,d])=>(g[1]+g[3])/2>=a-.5 && (g[1]+g[3])/2<=c+.5 &&
+        g[2]>=b-em*.3 && g[2]<d+em*.18;
+      const upper=layout.mathInk.print.filter(g=>within(g,top.eqRect));
+      if(!upper.some(g=>g[0]==="=") || !upper.some(g=>/^[a-zA-Zα-ω]$/.test(g[0])))continue;
+      const matches=filteredBands.filter(b=>b.numberRect && b.lines.length && !b.form && !b.bitmapRegion &&
+        !b.lines.some(l=>blockLines.has(l) || l.ocr || l.rotation) &&
+        Math.abs(x-b.eqRect[0])<em*1.35 && b.eqRect[1]>=Y-.1 && b.eqRect[1]<=Y+1.45*em &&
+        b.eqRect[2]>=X && b.numberRect[1]>Y && Math.abs(em-b.size)<em*.19);
+      if(matches.length!==1)continue;
+      const band=matches[0],bottom=band.eqRect;
+      const lower=layout.mathInk.print.filter(g=>within(g,bottom));
+      const op=lower.find(g=>/^[+×]$/.test(g[0]) && g[1]<bottom[0]+em);
+      if(!op || lower.some(g=>/^[=≈≜≤≥]$/.test(g[0]) || g[3]<op[1]-.2))continue;
+      const hook=(l,t)=>l>=op[3]-em*.33 && l<op[3]+em && t<op[2] && t>=Y-em*.25;
+      if(!lower.some(g=>(g[0]==="√" || g[0]==="?" && /^(?:√|[pqrs])$/.test(g[8])) && hook(g[1],g[2])) &&
+         !layout.mathInk.marks?.some(([c,l,t])=>c==="sqrt" && hook(l,t)))continue;
+      const span=unionRects([top.eqRect,bottom]);
+      const frame=regions.find(r=>r.role==="formula" && r.rect &&
+        r.rect.every((v,i)=>Math.abs(v-span[i])<em*.9));
+      if(!frame)continue;
+      const rect=unionRects([band.fullRect,top.fullRect,frame.rect]);
+      if(rect[3]-rect[1]>108 || obstacles.some(o=>overlapArea(o,rect)>1) ||
+        forbiddenRegions.some(o=>overlapArea(o.rect,rect)>.5) ||
+        filteredBands.some(o=>o!==band && o!==top && overlapArea(o.fullRect,rect)>1))continue;
+      band.lines=[...new Set([...top.lines,...band.lines])];
+      band.fullRect=rect;
+      band.eqRect=band.nativeRect=unionRects([span,frame.rect]);
+      band.fragmented=true;
+      filteredBands.splice(filteredBands.indexOf(top),1);
     }
     // Resolve all clipped displays together. The line halfway between
     // two tags can pass through the numerator of the second fraction.
@@ -1265,6 +1622,7 @@ var FulltextEquations = (() => {
       }while(changed);
       for(const [band,p] of plans)Object.assign(band,p);
     }
+    resolveOverlaps(filteredBands,layout,blockLines,obstacles,forbiddenRegions,width,height);
     for (const band of filteredBands) {
       const others = [...obstacles, ...filteredBands.filter(o => o !== band).map(o => o.fullRect)];
       // A typeset equation may contain paths outside the text bounding
@@ -1321,6 +1679,7 @@ var FulltextEquations = (() => {
         band.impression=impression;
         band.physicalLatex=displaySource(band.form,impression.latex);
       }
+      inlineDefinitions(filteredBands,layout,blockLines,obstacles,forbiddenRegions,width,height);
     }
     return filteredBands;
   }
@@ -1726,6 +2085,6 @@ var FulltextEquations = (() => {
     checkDisplays,
     mathCSS,
     renderLatexExpr,
-    _test: { extractDisplayEquations, reconstructLatexFromLines, validateLatex, displaySource, reconcileWithNative, partialDisplay, renderLatexExpr, renderEquationHTML }
+    _test: { extractDisplayEquations, resolveOverlaps, reconstructLatexFromLines, validateLatex, displaySource, reconcileWithNative, partialDisplay, renderLatexExpr, renderEquationHTML }
   };
 })();

@@ -73,7 +73,57 @@ var FulltextReaderLinks = (() => {
     return false;
   }
 
-  function filterPage(page, basic, originals) {
+  // DOI strings can occur in the masthead and again in a footnote.
+  // A duplicated first page leads the reader to infer an internal link
+  // from the entire footnote to its own translation. Check the actual
+  // paired destination and text, not the size or position of the link.
+  function duplicateDOI(link, chars, twins, index, matches) {
+    if(link?.source!=="matched" || link.type!=="internal-link" || !twins ||
+       !link.position?.rects?.length || link.position.rects.length>3)return false;
+    const from=link.position.pageIndex ?? index, to=link.destinationPosition?.pageIndex;
+    if(!Number.isInteger(from) || !Number.isInteger(to) || !twins.has(from) ||
+       (from!==to && twins.get(from)!==to))return false;
+    const rects=link.position.rects;
+    let text="";
+    const boxes=[];
+    for(const g of chars){
+      if(!g.rect || g.rotation)continue;
+      const [a,b,c,d]=g.rect, x=(a+c)/2, y=(b+d)/2;
+      if(rects.some(r=>x>=r[0] && x<=r[2] && y>=r[1] && y<=r[3])){
+        const token=g.c.replace(/\s/g,"");
+        text+=token;
+        for(let k=0;k<token.length;k++)boxes.push([a,b,c,d]);
+      }
+      if(text.length>420)return false;
+    }
+    const m=/(?:\bdoi(?:\.org\/|:)?|^|[^\d])(10\.\d{4,9}\/[-._;()/:a-z0-9]{3,})/i.exec(text);
+    if(!m)return false;
+    const id=m[1].replace(/[.;:]+$/g,""),start=m.index+m[0].length-m[1].length;
+    matches?.push({id,boxes:boxes.slice(start,start+id.length),from});
+    return true;
+  }
+
+  // An inferred jump may also have displaced the reader's DOI link.
+  // Reuse a verified HTTPS target already parsed on this very page.
+  // Never convert arbitrary text or another publisher URL to a link.
+  function restoreDOI(kept,{id,boxes,from},host){
+    const parsed=kept.find(o=>{
+      if(o.source!=="parsed" || o.type!=="external-link" || typeof o.url!=="string")return false;
+      const path=/^https:\/\/doi\.org\/([^?#]+)$/i.exec(o.url)?.[1];
+      try{return !!path && decodeURIComponent(path).toLowerCase()===id.toLowerCase();}
+      catch{return false;}
+    });
+    if(!parsed || !boxes.length || !host)return;
+    const [x,y,r,t]=boxes[0],em=t-y;
+    if(em<=0 || boxes.some(([l,b,h,u],i)=>Math.abs(b-y)>em*.3 || Math.abs(u-t)>em*.3 ||
+      h<=l || i && (Math.abs(l-boxes[i-1][2])>em*.55 || l<boxes[i-1][0])))return;
+    const end=boxes.at(-1)[2];
+    if(kept.some(o=>o.position?.rects?.some(([l,b,h,u])=>l<end && h>x && b<t && u>y)))return;
+    const link={source:parsed.source,type:parsed.type,url:parsed.url,position:{pageIndex:from,rects:[[x,y,end,t]]}};
+    kept.push(Cu.cloneInto(link,host));
+  }
+
+  function filterPage(page, basic, originals, twins, index, host) {
     const links = page?.overlays;
     if (!Array.isArray(links) || !page.chars?.length) return page;
     // The character list lives in another JS compartment. Read it once
@@ -92,15 +142,16 @@ var FulltextReaderLinks = (() => {
       }
       return digits.get(digit) || [];
     };
-    const rejected = [];
+    const rejected = [], matches=[];
     let kept;
     for (let i = links.length - 1; i >= 0; i--) {
-      if (!falseCitation(links[i], page.chars, candidates)) continue;
+      if (!falseCitation(links[i], page.chars, candidates) &&
+          !duplicateDOI(links[i],page.chars,twins,index,matches)) continue;
       // slice() keeps the array in the reader's own JS compartment. Never
       // splice a cached scan result shared with another view.
       kept ??= links.slice();
       kept.splice(i, 1);
-      rejected.push(links[i].position.rects[0]);
+      rejected.push(...links[i].position.rects);
     }
     if (kept) {
       // An inferred citation can have hidden an actual PDF link at this
@@ -108,14 +159,16 @@ var FulltextReaderLinks = (() => {
       for (const link of basic?.overlays || []) {
         if (link.source !== "annotation" || kept.includes(link)) continue;
         for (const rect of link.position?.rects || []) {
-          if (!rejected.some(([l,b,r,t]) => (l+r)/2 >= rect[0] && (l+r)/2 <= rect[2] &&
-              (b+t)/2 >= rect[1] && (b+t)/2 <= rect[3])) continue;
+          if (!rejected.some(([l,b,r,t]) => ((l+r)/2 >= rect[0] && (l+r)/2 <= rect[2] &&
+              (b+t)/2 >= rect[1] && (b+t)/2 <= rect[3]) ||
+              (rect[0]>=l && rect[2]<=r && rect[1]>=b && rect[3]<=t))) continue;
           // Zotero 10 can reconstruct annotation objects between scans.
           if (!kept.some(o => o.source === "annotation" && o.type === link.type &&
               o.position?.rects?.some(box => box.every((v,i) => v === rect[i])))) kept.push(link);
           break;
         }
       }
+      for(const match of matches)restoreDOI(kept,match,host);
       originals.set(kept, links);
       page.overlays = kept;
     }
@@ -125,24 +178,24 @@ var FulltextReaderLinks = (() => {
   // Both versions publish a page after merging PDF annotations with the
   // reader's guesses. Limit the adapter to a verified paired view, including
   // already-open tabs. No prototype, PDF bytes or source scan are changed.
-  function protect(view, host) {
+  function protect(view, host, twins) {
     const owner = view._documentData || view;
     const method = owner === view ? "_mergeProcessedPageData" : "_composePage";
     const original = owner[method];
     if (typeof original !== "function" || !view._pdfPages) return;
     const descriptor = Object.getOwnPropertyDescriptor(owner, method);
     const originals = new WeakMap();
-    const filter = (page, basic) => {
-      try { return filterPage(page, basic, originals); }
+    const filter = (page, basic, index) => {
+      try { return filterPage(page, basic, originals, twins, index, host); }
       catch { return page; } // Unsupported reader data must remain readable.
     };
     owner[method] = Cu.exportFunction((index, data) => {
       const basic = data && Cu.waiveXrays(data);
-      return filter(original.call(owner, index, basic), basic);
+      return filter(original.call(owner, index, basic), basic, index);
     }, host);
     const installed = owner[method];
     for (const [index, page] of Object.entries(view._pdfPages)) {
-      filter(page, owner._basicPages?.[index]);
+      filter(page, owner._basicPages?.[index], Number(index));
     }
     return () => {
       if (owner[method] === installed) {
@@ -163,7 +216,12 @@ var FulltextReaderLinks = (() => {
     if (!primary) return;
     await primary.initializedPromise;
     const pdf = Cu.waiveXrays(primary._iframeWindow).PDFViewerApplication?.pdfDocument;
-    if (!pdf || !FulltextComparison.pairsForLabels(await pdf.getPageLabels())) return;
+    const pairs=pdf && FulltextComparison.pairsForLabels(await pdf.getPageLabels());
+    if (!pairs) return;
+    const twins=new Map();
+    for(const {original,translation,supplement} of pairs)if(!supplement){
+      twins.set(original-1,translation-1);twins.set(translation-1,original-1);
+    }
     if (closed || sessions.has(reader) || reader._internalReader !== internal) return;
     const host = Cu.waiveXrays(reader._iframeWindow);
     if (host.closed || !host.document.body) return;
@@ -174,7 +232,7 @@ var FulltextReaderLinks = (() => {
         views.delete(view);
         try { restore?.(); } catch { /* disposed view */ }
       }
-      for (const view of current) if (!views.has(view)) views.set(view, protect(view, host));
+      for (const view of current) if (!views.has(view)) views.set(view, protect(view, host, twins));
     };
     const observer = new host.MutationObserver(Cu.exportFunction(sync, host));
     const stop = Cu.exportFunction(() => {
@@ -200,5 +258,5 @@ var FulltextReaderLinks = (() => {
     sessions.clear();
   }
 
-  return { watch, close, _test: { falseCitation, filterPage, protect } };
+  return { watch, close, _test: { falseCitation, duplicateDOI, filterPage, protect } };
 })();

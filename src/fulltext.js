@@ -78,6 +78,17 @@ var FulltextPDF = (() => {
       rules.push({ rule, rangeStart });
     }
     return {
+      isPaired() {
+        // An imported bilingual file may have lost both the title and
+        // filename suffix. Require a consistent series of alternating
+        // translation labels, including any trailing supplement labels.
+        if (ranges.size < 2 || typeof FulltextComparison==="undefined" || !FulltextComparison.pairsForLabels) return false;
+        const prefixes = rules.map(({rule}) => {
+          try { return rule.lookup(name("P"))?.decodeText?.() || ""; }
+          catch { return ""; }
+        });
+        return !!FulltextComparison.pairsForLabels(prefixes);
+      },
       original(index, outputIndex) {
         const { rule, rangeStart } = rules[index];
         const label = rule.clone();
@@ -377,6 +388,7 @@ var FulltextPDF = (() => {
       options.documentTitle = item.parentItem?.getField?.("title") || item.getField?.("title") || "";
     } catch { options.documentTitle = ""; }
     job.quality = { batchHits: 0, fallbackBlocks: 0, relocatedLinks: 0, synthesizedLinks: 0, latexEquations: 0 };
+    let checkpoint;
     const eqState = {
       enabled: Zotero.Prefs.get("bilingualPDF.latexEquations") !== false,
       cloud: !!formulaFiles,
@@ -406,13 +418,16 @@ var FulltextPDF = (() => {
       }
       const originals = doc.getPages().slice();
       const originalPages = originals.length;
+      const labels = pageLabels(doc);
+      if (labels.isPaired()) throw new Error(english ?
+        "This attachment already contains paired translations. Select the original PDF, or use the layout conversion command." :
+        "此附件已有原文和译文对照页。请选择原文 PDF，或在阅读器中转换已有双语版的版式。");
       const docInfo = typeof FulltextLinks !== "undefined" ? FulltextLinks.buildValidDestinations(doc) : null;
       job.ocr = FulltextOCR.prepare();
       job.report("正在读取原页的文字位置、分栏和图表…", 3);
       reader = await PDFLayout.openSource(item.id, doc, job);
       job.releasePreview = reader.close;
       if (reader.pageCount !== originalPages) throw new Error("打开的 PDF 与导出副本页数不同，请重新打开原附件后再试。");
-      const labels = pageLabels(doc);
       const pages = [];
       const ai=FulltextAIService.open(job);
       try {
@@ -425,6 +440,7 @@ var FulltextPDF = (() => {
         }
       } finally { ai?.close(); }
       job.report("正在衔接跨栏、跨页的段落…", 5);
+      FulltextFlow.keepRunningTitles(pages);
       const flow = FulltextFlow.plan(pages);
       const proof = settings.proof ?? (FulltextScholarly.target(options.langto) ? await FulltextProviders.proofSettings() : null);
       const editor = FulltextEditorial.begin(flow,options,job.quality,proof);
@@ -438,8 +454,9 @@ var FulltextPDF = (() => {
       const { HiddenBrowser } = ChromeUtils.importESModule("chrome://zotero/content/HiddenBrowser.mjs");
       browser = new HiddenBrowser({ useHiddenFrame: false, blockRemoteResources: true });
       if (job.ocr.ai) job.ocr.ai.seams=flow.seams.filter(s=>s.ai).length;
+      checkpoint = FulltextTranslation.begin(api, options);
       const translate = FulltextFlow.translator(flow, (texts, i, pageJob) =>
-        FulltextTranslation.page(api, options, texts, i + 1, originalPages, { ...pageJob, quality: job.quality, editor }),
+        FulltextTranslation.page(api, options, texts, i + 1, originalPages, { ...pageJob, quality: job.quality, editor, checkpoint }),
         (block, text) => {
           const style = typesetter.place(block, text);
           if (!style) return false;
@@ -536,6 +553,9 @@ var FulltextPDF = (() => {
       });
       editor?.finish();
       return { ...result, originalPages, imagePages, supplements: appendices.length, ocr:job.ocr, quality: job.quality };
+    } catch (error) {
+      checkpoint?.finish(error);
+      throw error;
     } finally {
       reader?.close();
       delete job.releasePreview;

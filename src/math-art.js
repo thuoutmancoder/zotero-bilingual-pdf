@@ -16,7 +16,7 @@ var FulltextMathArt=(()=>{
       const t=Math.min(...parts.map(g=>g.t)),b=Math.max(...parts.map(g=>g.b));
       for(const g of parts)used.add(g);
       art.push({c,x,t,r,b,y:base,em:size,advance:(right||r)-x,parts});
-      terms.push({c,x,r:right||r,y:base,em:size,ext:/[()|[\]]/.test(c),artIndex:art.length-1});
+      terms.push({c,x,r:right||r,y:base,em:size,ext:/[(){}|[\]]/.test(c),artIndex:art.length-1});
     }
     function root(parts,knee) {
       const {x,t}=parts[0],r=Math.max(...parts.map(g=>g.r));
@@ -36,6 +36,18 @@ var FulltextMathArt=(()=>{
         const up=down && paths.find(h=>h.c==="up" && Math.abs(h.b-down.b)<.22 && Math.abs(h.x-down.r)<.7);
         const cap=up && paths.find(h=>h.c==="cap" && Math.abs(h.t-up.t)<.22 && Math.abs(h.x-up.r)<.7);
         if(!cap || !root([g,down,up,cap],up.r))return;
+      }else if(/^[{}]top$/.test(c)){
+        // A brace has two equal curls and a separate waist that overlaps
+        // their vertical stems. Never infer a brace from a lone curl.
+        const low=paths.find(h=>!used.has(h) && h.c===c[0]+"bottom" &&
+          Math.abs(h.x-x)<.2 && Math.abs(h.r-r)<.2 && Math.abs(h.t-b)<.35 &&
+          Math.abs((h.b-h.t)-(b-t))<.35);
+        if(!low)return;
+        const waist=paths.find(h=>!used.has(h) && h.c===c[0]+"waist" &&
+          h.t>t && h.t<b && h.b>low.t && h.b<low.b && Math.abs(h.t+h.b-b-low.t)<.5 &&
+          (c[0]==="{" ? h.x<x && h.r>x && h.r<r : h.r>r && h.x<r && h.x>x));
+        if(!waist)return;
+        make(c[0],[g,waist,low],(t+low.b)/2+em*.26,em);
       }else if(/^[()[\]]top$/.test(c)) {
         const left=c[0]==="(" || c[0]==="[";
         const low=paths.find(h=>h.c===c[0]+"bottom" && Math.abs(h.x-x)<.24 &&
@@ -54,10 +66,27 @@ var FulltextMathArt=(()=>{
     for(const g of paths) {
       if(used.has(g))continue;
       const {c,t,b}=g;
-      if(c==="tilde")make("\u0303",[g],b+em*.86,em);
-      else if(c==="|" || c==="−")make(c,[g],(t+b)/2+em*.26,em);
+      if(c==="dash"){
+        // A short rectangular stroke also occurs in plots and fractions.
+        // Only take it as subtraction between two printed Greek terms,
+        // immediately after a raised prime, with both terms on one row.
+        const before=paths.find(h=>/^[′″]$/.test(h.c) && g.x-h.r>-.05*em &&
+          g.x-h.r<.25*em && t-h.b>.07*em && t-h.b<.38*em);
+        const row=paths.filter(h=>/^[α-ω]$/.test(h.c) && h.t<t && h.b>b &&
+          Math.abs((h.b+h.t-b-t)/2)<em*.21);
+        if(!before || !row.some(h=>Math.abs(before.x-h.r)<em*.21) ||
+            !row.some(h=>Math.abs(h.x-g.r)<em*.18))return;
+        make("−",[g],(t+b)/2+em*.26,em);
+      }
+      else if(c==="tilde")make("\u0303",[g],b+em*.86,em);
+      else if(/^[|−↑↓]$/.test(c))make(c,[g],(t+b)/2+em*.26,em);
       else if(/^[′″]$/.test(c))make(c,[g],b,em*.65);
-      else if(/^[εσνπδαλβΔ]$/.test(c)){
+      else if(c==="μ" || c==="ξ"){
+        // The lower stroke crosses the writing baseline. Scaling the
+        // offset with the letter also works for a subscript in tan δ.
+        const size=Math.min(em*1.06,(b-t)/(c==="μ"?.65:.89));
+        make(c,[g],b-.2*size,size);
+      }else if(/^[εσνπδαλβΔτ∞]$/.test(c)){
         const full=(c==="δ"||c==="λ"||c==="Δ"||c==="β")?.72:.48;
         const size=Math.min(em*1.06,(b-t)/full);
         make(c,[g],b,size);
@@ -65,8 +94,8 @@ var FulltextMathArt=(()=>{
     }
     // A lone half or a one-sided delimiter cannot be replayed.
     if(used.size!==paths.length || art.filter(g=>g.c==="|").length%2)return;
-    for(const l of ["(","["])if(art.filter(g=>g.c===l).length!==
-        art.filter(g=>g.c===(l==="("?")":"]")).length)return;
+    for(const [left,right] of ["()","[]","{}"])if(art.filter(g=>g.c===left).length!==
+        art.filter(g=>g.c===right).length)return;
     return {terms,art};
   }
 

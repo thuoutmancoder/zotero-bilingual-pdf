@@ -8,6 +8,29 @@ for(const name of ["fonts","text","reading","recognition","document-ai","flow","
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/"+name+".js"),"utf8"),ctx);
 const {FulltextAI:A,FulltextRecognition:R,FulltextText:T,FulltextFlow:F}=ctx;
 const plain=v=>JSON.parse(JSON.stringify(v));
+test("plots keep selectable equipment labels and axes but not captions or prose",()=>{
+  const label=(text,x,y,w=70)=>({text,size:8,lines:[{text}],rect:[x,y,x+w,y+8]});
+  const image=(rect,score=.87)=>({role:"image",rect,score});
+  const kept=(blocks,regions)=>{
+    const layout={width:580,height:760,blocks,regions};
+    A.finish(layout,{paragraphs:0});
+    return Array.from(layout.blocks,b=>b.text);
+  };
+  const title=label("Fig. 2. Schematic of the circuit.",160,250,200);
+  const circuit=[label("Excitation",160,206),label("Detection",240,206),label("Coil",320,208),
+    label("(a) Sample holder",160,238),label("(b) Coil",340,238)];
+  const region=image([150,125,445,261]);
+  assert.deepEqual(kept([...circuit,title],[region]),[title.text]);
+  assert.deepEqual(kept([label("Temperature T (䉝)",178,130)],[region]),[]);
+  assert.deepEqual(kept([label("Scale",164,135),label("Scale",164,325)],
+    [region,image([150,276,380,382])]),[]);
+  const body=label("This is a paragraph incorrectly marked as an image.",161,160,240);
+  const all=[...circuit,body,title];
+  assert.deepEqual(kept(all,[region]),all.map(b=>b.text));
+  assert.deepEqual(kept(all,[image([0,0,575,700])]),all.map(b=>b.text));
+  assert.deepEqual(kept(circuit,[image(region.rect,.4)]),circuit.map(b=>b.text));
+  assert.deepEqual(kept([body],[region]),[body.text]);
+});
 test("three modes prefer native data, parse uncertain pages or parse every page",()=>{
   const text={text:"A paragraph without unusual typesetting.",rect:[20,40,350,54]};
   const layout={hasText:true,blocks:[{}],unplaced:[],capture:{lines:[text],references:new Set()}};

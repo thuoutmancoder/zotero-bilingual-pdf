@@ -26,6 +26,26 @@ var FulltextProviders = (() => {
   // Serialise changes from multiple settings windows. No login or URL is
   // cached here. Each job owns its snapshot for the lifetime of that job.
   let mutations = Promise.resolve();
+  // In-memory identity only. A retry must not reuse another profile's
+  // translations, even if the selected provider name has not changed.
+  const profiles = new Map();
+  function generation(name, settings) {
+    const stamp = JSON.stringify(settings);
+    const prev = profiles.get(name);
+    if (prev?.stamp === stamp) return prev.id;
+    invalidate(name);
+    const id = {};
+    profiles.set(name, { stamp, id });
+    return id;
+  }
+  function invalidate(name) {
+    const id = profiles.get(name)?.id;
+    if (id) {
+      id.invalid = true;
+      globalThis.FulltextTranslation?.discard?.(id);
+    }
+    profiles.delete(name);
+  }
   function mutate(operation) {
     const transaction = mutations.then(operation);
     mutations = transaction.then(() => {}, () => {});
@@ -112,6 +132,7 @@ var FulltextProviders = (() => {
       if (!old) await store.addLoginAsync(entry);
       else if (typeof store.modifyLoginAsync === "function") await store.modifyLoginAsync(old, entry);
       else store.modifyLogin(old, entry);
+      invalidate(name);
       if (select) set("provider", name);
     });
   }
@@ -123,6 +144,7 @@ var FulltextProviders = (() => {
         if (typeof store.removeLoginAsync === "function") await store.removeLoginAsync(old);
         else store.removeLogin(old);
       }
+      invalidate(name);
       if (name === get("provider")) set("provider", "unconfigured");
     });
   }
@@ -280,16 +302,24 @@ var FulltextProviders = (() => {
         xhr.timeout = FulltextScheduler.timeout();
         xhr.responseType = "json";
         for (const [k,v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
-        const fail = () => {
-          const status = Number(xhr.status) || 0;
-          const delay = xhr.getResponseHeader("Retry-After");
+        const fail = (status = Number(xhr.status) || 0) => {
+          let delay;
+          try { delay = xhr.getResponseHeader("Retry-After"); } catch { /* No response headers. */ }
           resolve({ status, result: "HTTP " + status, response: { status, headers: { get: () => delay } } });
         };
         xhr.onload = event => {
           let accepted = false;
           try {
-            if (xhr.status < 200 || xhr.status >= 300) return fail();
             const json = xhr.response;
+            // Some compatible gateways send an error envelope with HTTP
+            // 200. Never pass the provider's raw error body to the UI.
+            const tags = [json?.error?.code,json?.error?.type,json?.code].filter(Boolean).map(String);
+            const detail = typeof json?.error==="string" ? json.error : json?.error?.message || "";
+            if (tags.some(t=>/^(?:insufficient_quota|insufficient_balance|billing_hard_limit_reached)$/i.test(t))) return fail(402);
+            if (xhr.status < 200 || xhr.status >= 300) return fail();
+            if (tags.some(t=>/^(?:429|529|rate_limit(?:_exceeded|ed|_error)?|too_many_requests)$/i.test(t)) ||
+                /too many requests|rate[ _-]?limit|请求过于频繁|请求频率过高/i.test(detail)) return fail(429);
+            if(tags.some(t=>/^(?:503|overloaded_error|server_overloaded|engine_overloaded)$/i.test(t))) return fail(503);
             const result = json && parse(json);
             if (typeof result === "string" && result.trim()) {
               accepted = true;
@@ -315,8 +345,8 @@ var FulltextProviders = (() => {
     try { return sendRequest(build(name, config, text, context), register, meter, kind); }
     catch { return Promise.resolve({ status: 400 }); }
   }
-  function directBatch(name, config, items, register, context, meter) {
-    try { return sendRequest(buildBatch(name, config, items, context), register, meter); }
+  function directBatch(name, config, items, register, context, meter, kind) {
+    try { return sendRequest(buildBatch(name, config, items, context), register, meter, kind); }
     catch { return Promise.resolve({ status: 400 }); }
   }
   async function connect(itemID, fields, meter) {
@@ -346,10 +376,12 @@ var FulltextProviders = (() => {
     return {
       options, formulaFiles,
       api: {
+        profile: fields ? null : generation(name, [config.model, config.from, config.to, proof, glossary, disableThinking, llmBatch]),
         translate: (text, opts, register) => direct(name, config, text, register, llmContext(opts), meter,
           fields ? "test" : opts?.reviewRequest ? "review" : opts?.retryAttempt ? "retry" : "translation"),
         ...(llmBatch ? {
-          translateBatch: (items, opts, register) => directBatch(name, config, items, register, llmContext(opts), meter)
+          translateBatch: (items, opts, register) => directBatch(name, config, items, register, llmContext(opts), meter,
+            opts?.retryAttempt ? "retry" : "translation")
         } : {})
       }
     };

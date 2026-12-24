@@ -262,8 +262,56 @@ var FulltextAI = (() => {
     return /[.!?。！？:]\s*$/.test(a.text) && Math.abs(a.ai.rect[3]-b.ai.rect[1])<a.size*2.5;
   }
 
+  // A figure may mix an image, paths and selectable labels. Translating
+  // only the selectable pieces can cover the paths and leave its axes in
+  // different languages. Require a compact cluster or a printed axis.
+  // Detectors sometimes return a whole column as an image, so an image
+  // box alone must never hide prose or a caption.
+  function keepPlotInk(layout) {
+    const {width,height,blocks,regions}=layout;
+    const retained=new Set(), repeated=new Map();
+    const caption=/^(?:fig(?:ure)?s?\.?|table|scheme|plate|algorithm)\s*(?:S?\d+|[IVX]+)\b/i;
+    const panel=/^\([a-z]\)\s/i;
+    const axis=/(?:\b(?:k?Hz|MHz|GHz|dB|Oe|emu|deg(?:ree)?s?|[km]?A\/m|a\.\s*u)\b|[([]\s*(?:Ω|T|K|°?C|％|%|[mμ]?H|mm|a\.\s*u\.?)\s*[)\]]|^temperature\s+T\s*\(.\)$)/i;
+    const compact=b=>b.lines?.length && !b.lines.some(l=>l.ai) && b.lines.every(l=>
+      words(l.text).length<=6 && FulltextText.plain(l.text).length<=80) &&
+      (b.lines.length<=2 || b.lines.every(l=>words(l.text).length<=3));
+    for (const {role,rect,score} of regions) {
+      if (!/^(?:image|figure|chart|picture)$/.test(role) || score<.5 ||
+          area(rect)>width*height*.44) continue;
+      const [x,y,r,d]=rect;
+      const padded=[x-4,y-4,r+4,d+4];
+      const inside=blocks.filter(b=>area(b.rect)>0 && overlap(b.rect,padded)>.85*area(b.rect) &&
+        !caption.test(b.text));
+      if (inside.some(b=>!b.rotation && (!compact(b) && words(b.text).length>=7 ||
+          words(b.text).length>=4 && /[.!?。！？]\s*$/.test(b.text)))) continue;
+      const labels=inside.filter(b=>{
+        const s=FulltextText.plain(b.text).trim();
+        return compact(b) && !/[.!?。！？:]\s*$/.test(s) &&
+          !/^(?:abstract|keywords?|introduction|conclusions?|results|acknowledg(?:e)?ments?|references|author contributions|additional information)\b/i.test(s) &&
+          (b.rotation || b.rect[2]-b.rect[0]<width*.32 || panel.test(s));
+      });
+      const chart=labels.some(b=>b.rotation || axis.test(FulltextText.plain(b.text)));
+      const cluster=labels.length>=2 && labels.some(a=>labels.some(b=>
+        Math.abs(b.rect[0]-a.rect[0])>Math.max(a.size,b.size)*2.5 ||
+        a!==b && panel.test(a.text) && panel.test(b.text)));
+      for (const b of labels) {
+        if (chart || cluster) retained.add(b);
+        // Identical labels can occur once in each of several panels.
+        const prev=repeated.get(b.text);
+        if (prev && prev!==b && !overlap(prev.rect,b.rect)) {
+          retained.add(prev);
+          retained.add(b);
+        }
+        repeated.set(b.text,b);
+      }
+    }
+    if (retained.size) layout.blocks=blocks.filter(b=>!retained.has(b));
+  }
+
   function finish(layout,stats) {
     if (!layout.regions?.length) return;
+    keepPlotInk(layout);
     const assigned=new Set();
     for (const block of layout.blocks) {
       const region=block.lines[0]?.ai;
