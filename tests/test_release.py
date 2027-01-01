@@ -95,7 +95,8 @@ class ReleaseTests(unittest.TestCase):
         for b64, stem in zip(figures, guide.IMAGES):
             self.assertEqual(base64.b64decode(b64, validate=True), (guide.DOC.parent / "images" / (stem + ".png")).read_bytes())
         self.assertIn(build.VERSION.encode(), data)
-        self.assertIn(b"SFB-Structure.py", data)
+        self.assertIn("选择文件夹并测试".encode(), data)
+        self.assertNotIn("选择脚本".encode(), data)
         self.assertIn(release.KIT.encode(), data)
         self.assertIn((release.NAME+".xpi").encode(), data)
         self.assertIn((release.NAME+"-source.zip").encode(), data)

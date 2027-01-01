@@ -52,7 +52,7 @@ test("startup requires no plugin manager, separate service, key, models or activ
   run(ctx,"bootstrap");
   ctx.startup({rootURI:"fixture/"});
   host.Prefs.get=k=>{assert.ok(["bilingualPDF.provider","bilingualPDF.requestLimit"].includes(k));return k.endsWith(".provider")?"unconfigured":10;};
-  assert.equal(host.BilingualPDFSettings.options().providers.length,7);
+  assert.equal(host.BilingualPDFSettings.options().providers.length,8);
   assert.deepEqual(Object.keys(host.BilingualPDFOCR).sort(),["choose","clear","describe","test","testStructure"]);
   assert.equal(calls.filter(([n])=>n==="menu").length,1);
   assert.throws(()=>ctx.startup({rootURI:"fixture/"}),/已在运行/);

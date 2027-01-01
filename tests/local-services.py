@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(buf or '{}')
         query = parse_qs(req.query)
         resp = None
-        if name in ('openai', 'ollama') and auth == 'Bearer '+key and body.get('model') == 'fixture':
+        if name in ('deepseek', 'openai', 'ollama') and auth == 'Bearer '+key and body.get('model') == 'fixture':
             if body['messages'][1]['content'] == sample and body['stream'] is False:
                 msg = {'message': {'content': translated}}
                 resp = msg if name == 'ollama' else {'choices': [msg]}

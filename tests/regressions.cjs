@@ -703,7 +703,7 @@ test("service profiles isolate target language, endpoint and auth",async()=>{
   assert.equal(d.headers.Authorization,"DeepL-Auth-Key fixture");
   assert.equal(P.build("custom",cfg,"test").parse({data:"译文"}),"译文");
   assert.ok(!P.build("google",cfg,"test").headers.Authorization);
-  assert.equal(ctx.FulltextProviders.ui.options().selected,"openai");
+  assert.equal(ctx.FulltextProviders.ui.options().selected,"deepseek");
   ctx.Zotero.Prefs.set("bilingualPDF.provider","obsolete-choice");
   await assert.rejects(ctx.FulltextProviders.connect(1),/内置翻译服务/);
 });

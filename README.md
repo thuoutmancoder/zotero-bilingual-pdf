@@ -1,6 +1,6 @@
 # Zotero 双语全文翻译
 
-**[下载插件 4.0.5](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple 芯片 Mac 一体化包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
+**[下载插件 4.0.6](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/zotero-bilingual-pdf-4.0.6.xpi)** · [Apple 芯片 Mac 一体化包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/zotero-bilingual-pdf-macos-arm64-trial-4.0.6.tar.gz) · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.6)
 
 [English](README.en.md) · [图文使用指南](docs/使用指南.md) · [Apple 芯片 Mac 指南](tools/Mac试用.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
 
@@ -16,9 +16,11 @@
 
 ## 第一次使用
 
-1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-4.0.5.xpi`。
-2. 进入「设置 → 双语全文翻译」。按三步向导选择服务、识别方式与输出。译入语言默认 `zh-CN`，可在服务配置中修改。
+1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-4.0.6.xpi`。
+2. 进入「设置 → 双语全文翻译」。默认已预填 **DeepSeek** 官方地址与最新 `deepseek-flash` 模型——只需粘贴 API Key 点 **「保存并使用」**。译入语言默认 `zh-CN`，也可随时切回「OpenAI 兼容接口」或其他服务。
 3. 右键一篇有本地 PDF 的文献或原始 PDF 附件，选择「全文翻译 PDF」。也可以在内置阅读器的原文上右键操作。
+
+**为什么推荐 DeepSeek Flash？**　`deepseek-flash` 支持 1M 上下文，官方定价输入仅 **1–2 元 / 百万 tokens**（缓存命中 **0.02–0.04 元**）、输出 **4–8 元 / 百万 tokens**，非高峰时段（工作日午休/晚间及周末节假日）半价。翻完一整篇常规英文论文通常只需几分钱，速度和科研翻译质量都非常划算。
 
 **免费声明**　本插件与本地识别包永久免费（唯一官方仓库 `github.com/thuoutmancoder/zotero-bilingual-pdf`），未授权任何店铺售卖；如付费购得请立即退款。
 
@@ -34,6 +36,12 @@
 | 同时保留纯译文和对照版 | 可勾选多种格式，复用同一次翻译 |
 | 已经有交替页附件 | 右键「按设置另存 PDF（无需翻译）」或「另存为左右并排 PDF」 |
 
+## 4.0.6 的变化
+
+- **独立内置 DeepSeek 接口（预填 `deepseek-flash`）**：把 DeepSeek 从通用 OpenAI 兼容选项中单独拿出来，预填官方地址 `https://api.deepseek.com/chat/completions` 与最新 `deepseek-flash` 模型，用户只需填入 API Key 点「保存并使用」即可开译；原有的「OpenAI 兼容接口」完整保留。
+- **统一为「选择文件夹并测试…」**：移除容易令人困惑的「选择脚本…」按钮。现在不论是直接解压出来的文件夹、多套一层外层目录，还是子目录 `structure`，都可以直接选中文件夹完成识别与测试。
+- **精简 Apple 芯片 Mac 配置指南**：把 Mac 配置压缩成清晰的 3 步（装插件填 Key → 拖入文件夹执行一行 `xattr` → 选择文件夹并测试），并优化 macOS 拦截报错提示。
+
 ## 4.0.5 的变化
 
 3.0 发布时，测试夹里只有 24 篇论文。走到 4.0.5，我们在材料、热力学、表面能谱与机器学习三个文库的 **147 篇英文文献（1,401 页、742 处公式）** 上反复打磨，去较真那些“不影响认字，却会打断科研思路”的细节：不让 `Fe2p` 和 `图 4 b` 莫名倾斜，不让公式里的粗体矩阵和三段式大括号丢了分量，不让跨栏的最后半句、未闭合的仪器括号或宽表底下的一行表注落单。
@@ -41,7 +49,7 @@
 - **原稿级公式与科学符号还原**：印品公式按原稿字形精确保持粗细、斜体与多段拼接大括号；全面保护 XPS 能级（`Fe2p`、`Cr2p`、`Cu 2p₃/₂`）、离子电荷（`H⁺`、`Fe²⁺`）、直径符号 `φ`、羰基双键 `C=O` 与分图编号（`图 4 b`、`图 5 a、b`）的正体排版，修复 Springer / MathTime 旧字体的截断希腊字母与数学符号（如 `Δ`、`β`、`ε`）。
 - **跨栏、跨页与复杂版面连续性**：修复栏末 1–3 词句尾、跨页未闭合括号、图表周围跨页上标引文（如 `[22].`）及行内加粗仪器型号引起的异常断句，超链接随重排句尾同步定位；支持跨栏宽表/旋转表表注逐条提取换行、项目符号悬挂缩进，精准区分文末 `Disclaimer`（保留翻译）与 `Further reading` / 首页左下角单位脚注（保护不译）。
 - **新增可选「视觉模型辅助」与整页批量上下文翻译**：在默认纯本地版面识别之外，支持为带视觉能力的 OpenAI 兼容接口或本地 Ollama 开启页面缩略图辅助定位（异常自动回退本地识别）；支持整页上下文批量翻译、思考模式开关与自定义术语表。
-- **离线互转与 Apple 芯片 Mac 一体化测试包**：支持「左右并排」与「双语交替页」离线无损互转；新增 `zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz`（内含通用 XPI、原生 ARM64 ONNX CPU 2.8.0 识别运行库与离线自检脚本），解压即可在 macOS 14+ 上自检与启用。
+- **离线互转与 Apple 芯片 Mac 一体化测试包**：支持「左右并排」与「双语交替页」离线无损互转；新增 `zotero-bilingual-pdf-macos-arm64-trial-4.0.6.tar.gz`（内含通用 XPI、原生 ARM64 ONNX CPU 2.8.0 识别运行库与离线自检脚本），解压即可在 macOS 14+ 上自检与启用。
 
 ## 3.0.1 的变化
 
@@ -58,7 +66,7 @@
 
 ## 数据与兼容性
 
-内置英文 OCR 随插件安装。选装增强识别时，完整解压可信的识别包，在「PDF 识别」里点「选择文件夹并测试…」。包内 Python、版面、文字和公式模型按需在 CPU 上运行。旧版识别组件可通过「选择脚本…」使用兼容的 CPU 模式。
+内置英文 OCR 随插件安装。选装增强识别时，完整解压可信的识别包，在「PDF 识别」里点「选择文件夹并测试…」，直接选中解压后的文件夹即可。包内 Python、版面、文字和公式模型按需在 CPU 上运行。
 
 | 系统与处理器 | 识别包标记 | 验证范围 |
 | --- | --- | --- |
@@ -67,7 +75,7 @@
 | macOS 14 起，Apple 芯片（ARM64） | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | 已检查包内架构和依赖，尚未在 Apple 芯片 Mac 上实机验证 |
 | macOS 13.4 起，Intel | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | 已检查原生架构、依赖和系统最低版本，待实机验证 |
 
-Mac 包未经 Apple 开发者签名和公证。若浏览器下载解压后测试提示 `python3.12` 被拦截，请先阅读 [Apple 芯片 Mac 安装与 `python3.12` 排障指南](tools/Mac试用.md)（在终端执行 `xattr -dr com.apple.quarantine` 或用 `curl` 下载解压）。插件 XPI 为通用版。开发者可在独立测试配置中检查本机 PDF 导出，步骤见 [Windows 试用](tools/Windows试用.md) 和 [Apple 芯片 Mac 指南](tools/Mac试用.md)。
+Mac 包未经 Apple 开发者签名和公证。浏览器下载解压后若提示 `python3.12` 被拦截，只需在终端输入 `xattr -dr com.apple.quarantine `（末尾留空格），把解压后的文件夹拖入终端并回车即可，详见 [Apple 芯片 Mac 快速配置指南](tools/Mac试用.md)。插件 XPI 为通用版。开发者可在独立测试配置中检查本机 PDF 导出，步骤见 [Windows 试用](tools/Windows试用.md) 和 [Apple 芯片 Mac 指南](tools/Mac试用.md)。
 
 翻译使用自己配置的服务。远程翻译会发送待译内容，额外模型校订会发送原文和初译。公式所在页上传默认关闭。对保密材料可使用本机模型配合本地校订，保持上传关闭。使用前请确认有权处理相关材料，重要公式、数值和单位请对照原件复核。
 
@@ -75,7 +83,7 @@ Mac 包未经 Apple 开发者签名和公证。若浏览器下载解压后测试
 
 ## 文档
 
-- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
+- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
 - [部署本地识别](local-ai/portable/使用说明.md)提供解压路径、平台选择和命令行自检方法。
 - [构建、发布与验收](docs/发布与验收.md)包含从源码构建 XPI、测试和发布清单。源码不含论文、翻译数据、用户配置和模型权重。
 - [问题处理与发版检查](docs/维护流程.md)说明如何复现反馈、检查旧版本兼容性和回退。

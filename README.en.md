@@ -1,6 +1,6 @@
 # Bilingual PDF for Zotero
 
-**[Download the 4.0.5 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple silicon Mac bundle](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
+**[Download the 4.0.6 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/zotero-bilingual-pdf-4.0.6.xpi)** · [Apple silicon Mac bundle](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/zotero-bilingual-pdf-macos-arm64-trial-4.0.6.tar.gz) · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.6)
 
 [简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Apple silicon Mac guide](tools/Mac试用.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
 
@@ -16,9 +16,11 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 
 ## First translation
 
-1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-4.0.5.xpi`.
-2. In **Settings → Bilingual PDF**, follow Quick setup. Choose your provider and target language. Change the default `zh-CN` target if needed. Test the connection and select **Save and use**.
+1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-4.0.6.xpi`.
+2. In **Settings → Bilingual PDF**, **DeepSeek** is pre-filled with the official endpoint and latest `deepseek-flash` model—just paste your API key and select **Save and use**. You can switch to **OpenAI compatible** or any other provider anytime.
 3. Skip the optional recognition kit for a clean text PDF. Choose your output, then right-click the original PDF or its library item and select **Translate PDF**.
+
+**Why DeepSeek Flash?**　`deepseek-flash` offers a 1M context window at **\$0.15–\$0.30 per 1M input tokens** (**\$0.003–\$0.006** on cache hits) and **\$0.60–\$1.20 output**, with 50% off-peak discounts—translating an entire English research paper typically costs under a cent.
 
 **Free distribution**　This plugin and its local recognition kits are free (official repository `github.com/thuoutmancoder/zotero-bilingual-pdf`) and never sold through third-party stores.
 
@@ -34,6 +36,12 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 | Save translated pages as well | Select Translation in addition to the comparison format |
 | Convert a paired attachment offline | Right-click and choose Export selected formats without translating |
 
+## What changed in 4.0.6?
+
+- **Built-in DeepSeek (`deepseek-flash`) provider**: Separates DeepSeek from the generic OpenAI-compatible option with its official endpoint (`https://api.deepseek.com/chat/completions`) and `deepseek-flash` pre-filled—paste your API key and click **Save and use**. The original **OpenAI compatible** provider remains intact.
+- **Unified folder-only kit picker**: Removes the confusing script picker button. **Choose folder and test** now accepts the extracted folder, an outer wrapper directory, or the `structure` subfolder directly.
+- **Streamlined Apple silicon Mac guide**: Condenses macOS setup into 3 clear steps (install & paste API key → drag folder into `xattr -dr com.apple.quarantine ` → choose the folder and test) with clearer Gatekeeper error hints.
+
 ## What changed in 4.0.5?
 
 When 3.0 launched, the test folder held 24 papers. By 4.0.5, we tested and refined across **147 English papers (1,401 pages, 742 equation bands)** spanning materials, thermodynamics, XPS, and machine learning—fixing the subtle glitches that interrupt a researcher’s train of thought: keeping `Fe2p` and `Fig. 4 b` upright, preserving original bold weights and multi-piece delimiters in printed equations, and reconnecting short column tails, unclosed instrument parentheses, and wide-table footnotes.
@@ -41,7 +49,7 @@ When 3.0 launched, the test folder held 24 papers. By 4.0.5, we tested and refin
 - **Source-faithful printed equations & scientific notation**: Preserves bold/italic weights and 3-piece extensible delimiters; keeps XPS orbitals (`Fe2p`, `Cr2p`, `Cu 2p₃/₂`), ion charges (`H⁺`, `Fe²⁺`), diameter `φ`, carbonyl double bonds `C=O`, and sub-panel labels (`Fig. 4 b`, `Fig. 5 a, b`) upright; recovers truncated Springer / MathTime math glyphs (`Δ`, `β`, `ε`).
 - **Cross-column, cross-page & document-zone continuity**: Fixes 1–3 word column tails, unclosed cross-page parentheses, superscript citation tails around floats (`[22].`) with relocated links, and inline bold instrument parentheses; extracts individual footnotes under wide and rotated tables, restores bullet hanging indents, translates trailing `Disclaimer` notices, and protects `Further reading` and page-1 numbered affiliations.
 - **Optional vision-assisted analysis & page-batch context translation**: Adds opt-in vision-model page detection for OpenAI-compatible and Ollama endpoints (with automatic local fallback), alongside page-batch context translation, a reasoning-mode toggle, and custom glossaries.
-- **Offline format conversion & Apple silicon all-in-one bundle**: Converts between side-by-side and paired-pages PDFs offline; ships `zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz` bundling the universal XPI, native ARM64 ONNX CPU 2.8.0 runtime, and self-check scripts for macOS 14+.
+- **Offline format conversion & Apple silicon all-in-one bundle**: Converts between side-by-side and paired-pages PDFs offline; ships `zotero-bilingual-pdf-macos-arm64-trial-4.0.6.tar.gz` bundling the universal XPI, native ARM64 ONNX CPU 2.8.0 runtime, and self-check scripts for macOS 14+.
 
 ## What changed in 3.0.1?
 
@@ -58,7 +66,7 @@ When 3.0 launched, the test folder held 24 papers. By 4.0.5, we tested and refin
 
 ## Local recognition
 
-Built-in English OCR is included. For difficult layouts and equations, extract one trusted CPU kit and select **Choose folder and test** in PDF recognition. The worker runs on demand. The kit includes Python and ONNX models. No GPU or NPU configuration is needed.
+Built-in English OCR is included. For difficult layouts and equations, extract one trusted CPU kit and select **Choose folder and test** in PDF recognition, choosing the extracted folder directly. The worker runs on demand. The kit includes Python and ONNX models. No GPU or NPU configuration is needed.
 
 | Platform | Kit | Validation scope |
 | --- | --- | --- |
@@ -67,7 +75,7 @@ Built-in English OCR is included. For difficult layouts and equations, extract o
 | Apple silicon (ARM64), macOS 14+ | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
 | Intel Mac, macOS 13.4+ | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | Archive and platform checks. Hardware test pending. |
 
-The Mac kits are unsigned and have not been notarized. If a browser-downloaded kit triggers a Gatekeeper warning for `python3.12` or bundled `.dylib`/`.so` libraries, extract it to `~/ZBPDF/` and run `xattr -dr com.apple.quarantine ~/ZBPDF/<folder>` in Terminal (or download with `curl -fLO` and `tar -xzf`), then see the [Apple silicon Mac guide (Chinese)](tools/Mac试用.md). Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
+The Mac kits are unsigned and have not been notarized. If a browser-downloaded kit is blocked by Gatekeeper, run `xattr -dr com.apple.quarantine ` in Terminal, drag the extracted folder in, and press Enter. See the [Apple silicon Mac guide (Chinese)](tools/Mac试用.md), the [setup guide](docs/User-Guide.md), or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.6/User-Guide.en.pdf), and verify the origin of any local kit before running its code.
 
 ## Data and maintenance
 

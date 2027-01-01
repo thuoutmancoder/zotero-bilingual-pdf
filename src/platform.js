@@ -80,7 +80,7 @@ var FulltextPlatform = (() => {
 
   async function resolve(path, host = current()) {
     const where = location(path, host);
-    if (!where || !await IOUtils.exists(path)) throw Error("请选择已解压到本机的 SFB-Structure.py。");
+    if (!where || !await IOUtils.exists(path)) throw Error("未找到识别组件，请选择完整解压到本机的识别包文件夹。");
     let engine, kit, legacy = false, version;
     if (await IOUtils.exists(where.metadata)) {
       let info;
@@ -125,21 +125,50 @@ var FulltextPlatform = (() => {
     const sep = host.kind === "windows" ? "\\" : "/";
     const root = String(folder || "").replace(/[\\/]$/, "");
     const stem = name.replace(/\.(?:zip|tar\.gz)$/, "");
-    // The published archive has ZBPDF-<platform>-<version> as its root.
-    // Windows often extracts that directory inside another one named for the archive.
     const kitRoot = "ZBPDF-" + host.id + "-" + KIT_VERSION;
-    const entries = [[root,"structure"],[root,kitRoot,"structure"],[root,stem,"structure"]];
-    if (root.split(sep).pop()?.toLowerCase() === "structure") entries.unshift([root]);
-    for (const entry of entries) {
+    const segments = root.split(sep);
+    const leaf = segments.at(-1)?.toLowerCase() || "";
+    const entries = [[root,"structure"],[root],[root,kitRoot,"structure"],[root,stem,"structure"]];
+    if (leaf === "structure") entries.unshift([root]);
+    else if ((leaf === "python" || leaf === "models") && segments.at(-2)?.toLowerCase() === "structure") {
+      entries.unshift([segments.slice(0, -1).join(sep)]);
+    }
+    const checkEntry = async entry => {
       const path = [...entry,"SFB-Structure.py"].join(sep);
       const where = location(path,host);
-      if (!where || !await IOUtils.exists(path)) continue;
-      if (!await IOUtils.exists(where.metadata)) throw Error("缺少平台信息。请完整解压 ONNX 包，旧版组件请手动选择脚本。");
-      const kit = await resolve(path,host);
-      if (kit.engine !== "onnx") throw Error("旧版识别包请使用“选择脚本”。");
+      if (!where || !await IOUtils.exists(path)) return "";
+      if (!await IOUtils.exists(where.metadata)) throw Error("缺少平台信息，请重新完整解压识别包。");
+      await resolve(path,host);
       return path;
+    };
+    for (const entry of entries) {
+      const found = await checkEntry(entry);
+      if (found) return found;
     }
-    throw Error("未找到识别包。请选择解压后的识别包目录或其中的 structure 文件夹。");
+    if (root && typeof IOUtils.getChildren === "function") {
+      let children = [];
+      try { children = await IOUtils.getChildren(root); } catch {}
+      const pattern = /^(?:ZBPDF(?:-|$)|zotero-bilingual-pdf-|Mac-Apple|Windows-x64)/i;
+      const candidates = children
+        .filter(c => typeof c === "string" && pattern.test(c.split(sep).pop() || ""))
+        .sort((a, b) => {
+          const am = a.toLowerCase().includes(host.id) ? 1 : 0;
+          const bm = b.toLowerCase().includes(host.id) ? 1 : 0;
+          return bm - am || b.localeCompare(a);
+        })
+        .slice(0, 32);
+      let mismatch = null;
+      for (const child of candidates) {
+        try {
+          const found = await checkEntry([child.replace(/[\\/]$/, ""), "structure"]);
+          if (found) return found;
+        } catch (err) {
+          mismatch ??= err;
+        }
+      }
+      if (mismatch) throw mismatch;
+    }
+    throw Error("未找到识别包。请选择完整解压后的识别包文件夹。");
   }
 
   // Keep a single resident model on ARM and Mac. This is independent from

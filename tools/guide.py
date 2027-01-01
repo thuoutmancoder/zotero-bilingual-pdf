@@ -109,7 +109,10 @@ figure{margin:7pt auto}img{max-height:94mm;object-fit:contain}figcaption{font-si
 #s2,#s5,#s6{font-size:9.6pt;line-height:1.5}
 #s2 table,#s5 table{font-size:8.9pt;line-height:1.4}
 #s2 td,#s2 th,#s5 td,#s5 th{padding:3pt 5pt}
-#s2 figure{width:72%}
+#s2 figure{width:64%}
+#s2 table{font-size:8.6pt;line-height:1.35}
+#s2 td,#s2 th{padding:2.5pt 4pt}
+#s2 pre{padding:3.5pt 6pt;font-size:8.6pt}
 #s5 h3{margin-top:7pt}
 #s5 figure,#s6 figure{width:78%;margin:4pt auto}
 figcaption{display:none}

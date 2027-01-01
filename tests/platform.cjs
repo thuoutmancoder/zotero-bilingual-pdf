@@ -256,10 +256,9 @@ test("Selecting a trusted kit commits only after the text and equation probe, ne
   assert.match(await pending,/可用/);
   assert.equal(prefs["bilingualPDF.structureWorker"],winFile);
   prefs["bilingualPDF.structureWorker"]=original;
-  file.path=winFile;
   win.closed=true;
   await api.ui.choose(win);
-  assert.equal(mode,1);assert.equal(prefs["bilingualPDF.structureWorker"],original);
+  assert.equal(mode,2);assert.equal(prefs["bilingualPDF.structureWorker"],original);
   win.closed=false;await api.ui.choose(win);
   assert.equal(prefs["bilingualPDF.structureWorker"],winFile);
   api.close();

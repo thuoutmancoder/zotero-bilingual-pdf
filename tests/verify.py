@@ -26,7 +26,7 @@ with ZipFile(release) as archive:
         assert (repo/"src"/file).read_bytes() == archive.read(file), file
 assert report["unchanged"] and report["convertedSplit"] == 1
 assert report["opened"] == ["Dual", "Mono"] and report["options"]["service"] == "openai"
-assert report["providers"] == ["openai", 7]
+assert report["providers"] == ["deepseek", 8]
 assert report["proof"] and report["proof"]["checked"] > 0 and report["proof"]["calls"] == 0
 assert report["searchMatches"] == [1,1,1]
 mac = report.get("mac", False)

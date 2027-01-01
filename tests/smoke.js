@@ -119,7 +119,7 @@ function startup() {
     choose(mode,"native");
     await wait(100);
     require(dpi.disabled && el("sfb-test-structure").disabled && el("sfb-structure").disabled &&
-      el("sfb-choose-structure").disabled && pref("recognitionMode")==="native","OCR mode not saved");
+      el("sfb-choose-folder").disabled && !el("sfb-choose-structure") && pref("recognitionMode")==="native","OCR mode not saved");
     choose(mode,"full");choose(dpi,"450");
     await wait(100);
     require(!dpi.disabled && !el("sfb-structure").disabled && pref("ocrDpi")==="450" &&
@@ -135,7 +135,10 @@ function startup() {
       width:[el("sfb-fonts").clientWidth, el("sfb-fonts").scrollWidth] };
     await stage("fonts");
     const provider = el("sfb-provider");
-    require(provider?.value === "openai" && provider.itemCount === 7, "Missing service choices");
+    for(let n=0;n<80 && el("sfb-apply").disabled;n++)await wait(50);
+    require(provider?.value === "deepseek" && provider.itemCount === 8 &&
+      el("sfb-url").value === "https://api.deepseek.com/chat/completions" &&
+      el("sfb-model").value === "deepseek-flash", "Missing DeepSeek defaults or service choices");
     report.providers = [provider.value,provider.itemCount];
     const upload=el("sfb-formula-upload");
     require(!pref("allowFormulaUpload") && upload && !upload.checked && !upload.hidden,"Unexpected formula upload default");

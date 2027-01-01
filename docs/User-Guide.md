@@ -1,12 +1,12 @@
 # Bilingual PDF for Zotero
 
-Version **4.0.5 for Zotero 10 and 11**. Translate an English research paper, keep its original PDF and save a searchable translation or a comparison copy. Start with the extension and a translation provider. An existing ONNX CPU 2.8.0 kit can stay in place.
+Version **4.0.6 for Zotero 10 and 11**. Translate an English research paper, keep its original PDF and save a searchable translation or a comparison copy. Start with the extension and a translation provider. An existing ONNX CPU 2.8.0 kit can stay in place.
 
 ## 1. Translate your first paper
 
 ![Quick setup starts with the provider and target language](images/en_setup.png)
 
-1. In Zotero, open **Tools → Plugins**. From the gear menu choose **Install Plugin From File** and select `zotero-bilingual-pdf-4.0.5.xpi`. Leave the XPI compressed. Enable one copy per profile.
+1. In Zotero, open **Tools → Plugins**. From the gear menu choose **Install Plugin From File** and select `zotero-bilingual-pdf-4.0.6.xpi`. Leave the XPI compressed. Enable one copy per profile.
 2. Open **Settings → Bilingual PDF**. Quick setup opens on first use. The interface follows Zotero. Source and target are separate settings. They start at `auto` and `zh-CN`. Change the target if you want another language.
 3. Choose the provider and enter its settings. **Test connection** sends a sample sentence and may use quota. **Save and use** advances to step two. See chapter 2 for provider details.
 4. For ordinary text PDFs, skip the optional recognition kit. Select **Next**, choose **Keep current settings** or a single format and finish. Use **Output files** below for multiple formats.
@@ -18,9 +18,9 @@ Version **4.0.5 for Zotero 10 and 11**. Translate an English research paper, kee
 
 | File | Use |
 | --- | --- |
-| `zotero-bilingual-pdf-4.0.5.xpi` | Extension, built-in English OCR, provider settings and PDF export |
+| `zotero-bilingual-pdf-4.0.6.xpi` | Extension, built-in English OCR, eight provider options and PDF export |
 | Archive with `onnx` in its name | Optional CPU recognition kit for your platform |
-| `zotero-bilingual-pdf-4.0.5-source.zip` | Developer sources and tests |
+| `zotero-bilingual-pdf-4.0.6-source.zip` | Developer sources and tests |
 | `User-Guide.html` and `User-Guide.pdf` | Offline guide and bookmarked print copy |
 | `demo-bilingual.pdf` | Synthetic example with a fixed comparison layout |
 | `SHA256SUMS.txt` | Compare against a trusted release checksum before installation |
@@ -35,6 +35,7 @@ The extension calls the selected provider directly. Use an HTTPS endpoint for re
 
 | Provider | What to enter |
 | --- | --- |
+| DeepSeek | Pre-filled with the official endpoint and `deepseek-flash` (ultra-low cost: \$0.15–\$0.30/1M input tokens, \$0.003–\$0.006 on cache hits; typically under a cent per paper). Just paste your API key and select Save and use. |
 | OpenAI compatible | Provider URL, model name and key if required. A base URL, `/v1` or a full `/chat/completions` endpoint works. |
 | Ollama | A running Ollama endpoint, typically `http://127.0.0.1:11434/api/chat`, and an installed model name. |
 | Custom DeepL / DeepLX | Full address accepting `text`, `source_lang` and `target_lang`. Use only an endpoint you trust. |
@@ -47,7 +48,7 @@ One profile is stored per provider type. Viewing another profile keeps the curre
 
 ### Terminology and context
 
-For compatible chat models and Ollama, batch related text to share context. Incomplete responses may be retried individually. For a glossary, put one source and target pair on each line.
+For DeepSeek, compatible chat models and Ollama, batch related text to share context. Incomplete responses may be retried individually. For a glossary, put one source and target pair on each line.
 
 ```text
 permeability=磁导率
@@ -95,13 +96,13 @@ For example, an Intel or AMD Windows PC shows `zotero-bilingual-pdf-onnx-windows
 ### Extract, test and enable
 
 1. Match the suggested filename to the trusted release. Verify the checksum. Extract the entire archive to a stable local folder. Keep the Python runtime, models and `structure` folder together. On macOS use Archive Utility to preserve executable permissions.
-2. In Quick setup step two, or in **PDF recognition** under Smart or Thorough, select **Choose folder and test**. Select the extracted folder or its `structure` subfolder. This runs the bundled Python and script. Choose a trusted kit only.
+2. In Quick setup step two, or in **PDF recognition** under Smart or Thorough, select **Choose folder and test** and pick the extracted folder directly. This runs the bundled Python and script. Choose a trusted kit only.
 3. Wait for **ONNX CPU 2.8.0 passed** and counts for text lines and equations. The extension saves the path and enables the kit only when both checks pass. Cancelling or a failed test keeps the previous path. Quick setup switches Fast to Smart after a successful test.
-4. For older kits use **Choose script** and select `structure/SFB-Structure.py`. To recheck an existing installation, select **Test local kit**. After moving the kit, choose the folder again.
+4. To recheck an existing installation, select **Test local kit**. After moving the kit, choose the folder again.
 
 ### If the test fails
 
-Run `SelfCheck.cmd` on Windows or `SelfCheck.command` on macOS from the extracted kit. Check for `PASS` and read the report in `Results`. It uses a synthetic page and no translation quota. Older x64 processors may lack required CPU features. The Mac kits are unsigned and have not been notarized. If the OS blocks a kit, verify its source and continue with built-in OCR until you can run it safely.
+Run `SelfCheck.cmd` on Windows or `SelfCheck.command` on macOS from the extracted kit. Check for `PASS` and read the report in `Results`. It uses a synthetic page and no translation quota. Older x64 processors may lack required CPU features. The Mac kits are unsigned and have not been notarized. If Gatekeeper blocks `python3.12`, run `xattr -dr com.apple.quarantine ` in Terminal, drag the extracted folder in, and press Enter.
 
 ## 5. Equations and review
 
@@ -130,7 +131,7 @@ For a separate editor, save the main service, select a different model provider 
 
 ### Check the printed pages
 
-Version 4.0.5 checks the printed pages locally. Checking and reflowing a page use no additional translation requests. Optional repair and model review follow the settings above.
+Version 4.0.6 checks the printed pages locally. Checking and reflowing a page use no additional translation requests. Optional repair and model review follow the settings above.
 
 **Short lines near equations.** If a sentence stops at an equation, a table or a column break, locate the page in the review log and compare it with the original. The extension uses the surrounding sentences to reconnect short endings, mixture ratios and citations. With local recognition enabled, it also checks paragraph regions for skipped lines. Where the evidence is inconclusive, the extension leaves the source glyphs in place and flags the gap for review.
 
@@ -152,7 +153,7 @@ If the local print window fails to load the current page or opens a different on
 
 Check both the printed equation and the LaTeX you copy. A raised fraction should remain an exponent even after a tall closing delimiter. The extension uses the positions of delimiters, the embedded font, visible strokes and surrounding text to distinguish some ambiguous symbols. When a final bracketed number matches a link to the corresponding bibliography entry, the reference remains clickable in the PDF and stays out of the copied equation. Uncertain symbols are left in place.
 
-**Early breaks within paragraphs**. A journal may use large type for its body text. Version 4.0.5 checks the surrounding type size, alignment, indentation and heading markers before balancing a title. Ordinary prose flows across the column. A single line break added by a provider inside a Chinese clause can be rejoined. In narrow columns, a Chinese paragraph may end with a break between short phrases so that a long group of characters does not move to the last line all at once. The extension also tests word boundaries in body text. For a long expression, it can try a break before a top-level operator while keeping indices and grouped terms together. Lists, explicit paragraph boundaries and captions retain their structure. Some space at the end of a line is normal when the next formula, unit or citation needs to stay intact.
+**Early breaks within paragraphs**. A journal may use large type for its body text. Version 4.0.6 checks the surrounding type size, alignment, indentation and heading markers before balancing a title. Ordinary prose flows across the column. A single line break added by a provider inside a Chinese clause can be rejoined. In narrow columns, a Chinese paragraph may end with a break between short phrases so that a long group of characters does not move to the last line all at once. The extension also tests word boundaries in body text. For a long expression, it can try a break before a top-level operator while keeping indices and grouped terms together. Lists, explicit paragraph boundaries and captions retain their structure. Some space at the end of a line is normal when the next formula, unit or citation needs to stay intact.
 
 **Bonds and nearby equations**. A double bond may copy as `]` in a legacy font. The extension checks the font, width, baseline and neighboring elements before interpreting it as a bond. For example, printed `C=O` should be searchable as `C=O` in the translation. It reassigns symbols between overlapping displays only when their clipping frames and complete parses agree. Check ambiguous marks against the original.
 
@@ -229,7 +230,7 @@ Expand the library item and right-click one PDF attachment. The same commands ar
 
 For example, a nine-page side-by-side PDF yields 18 alternating pages. The new attachment stays with the same item. The selected file remains unchanged. **Translation first** controls the new page order. An extra translation at the end of an older file appears only once.
 
-Conversion works offline with the selected attachment alone. You can also choose **Export selected formats without translating** on a paired file to save multiple formats. Conversion preserves the existing layout. Translate the source PDF again to change the language or fonts, or to apply the changes to paragraph wrapping, formula recognition, chemical bonds and embedded links in 4.0.5.
+Conversion works offline with the selected attachment alone. You can also choose **Export selected formats without translating** on a paired file to save multiple formats. Conversion preserves the existing layout. Translate the source PDF again to change the language or fonts, or to apply the changes to paragraph wrapping, formula recognition, chemical bonds and embedded links in 4.0.6.
 
 Use a side-by-side PDF produced by this extension. Reprinting, flattening or cropping can remove the independent panels. If the extension cannot separate them safely, try an unmodified copy. Split any annotation crossing the divider into two separate marks first.
 

@@ -55,7 +55,7 @@ test("six save/open settings are paired and all are bound to real preferences", 
   for(const field of defaults.keys()) {
     if (field==="structureWorker") {
       assert.ok(code("ai-service.js").includes('Prefs.set("bilingualPDF.'+field+'",path)'));
-      assert.ok(pane.includes('id="sfb-choose-structure"'));
+      assert.ok(pane.includes('id="sfb-choose-folder"') && !pane.includes('id="sfb-choose-structure"'));
       continue;
     }
     if (field==="provider") {

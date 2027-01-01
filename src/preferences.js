@@ -289,8 +289,9 @@
       el("from").value = spec.from || "auto";
       el("to").value = spec.to || "zh-CN";
       el("provider-tip").textContent =
-        t(name === "google" ? "这是非官方兼容接口，可用性和限额由服务端决定。" :
-          name === "openai" ? "可填写根地址（如 https://api.deepseek.com）、/v1 或完整的 /chat/completions 地址。" :
+        t(name === "deepseek" ? "已预填官方接口与最新 deepseek-flash 模型（输入低至 1–2 元/百万 tokens、缓存命中 0.02–0.04 元，整篇论文翻译通常仅需几分钱），填入 API 密钥点“保存并使用”即可。" :
+          name === "google" ? "这是非官方兼容接口，可用性和限额由服务端决定。" :
+          name === "openai" ? "可填写根地址、/v1 或完整的 /chat/completions 地址。" :
           name === "custom" ? "使用 DeepLX 的 text、source_lang、target_lang 请求格式。" :
           name === "deepl" ? "默认地址适用于 Free，Pro 请使用 https://api.deepl.com/v2/translate。" :
           "直接请求所选服务。") + " " + t("地址和密钥保存在 Zotero 登录管理器中。");
@@ -369,7 +370,7 @@
     async function mode() {
       const token = ++revision;
       const value=menu.value || "local";
-      const model=value==="openai" || value==="ollama";
+      const model = ["deepseek", "openai", "ollama"].includes(value);
       const enabled=value!=="off";
       el("budget").hidden=!model && value!=="repair";
       el("all").hidden=!model;
@@ -493,7 +494,7 @@
       const enabled = mode.value !== "native";
       const enhanced = el("structure").checked;
       for (const key of ["ocr-dpi","ocr-verify","ocr-cache","structure"]) el(key).disabled = !enabled;
-      for (const key of ["test-structure","choose-structure","choose-folder"]) el(key).disabled = !enabled || testing;
+      for (const key of ["test-structure","choose-folder"]) el(key).disabled = !enabled || testing;
       if (setupKit) setupKit.disabled = testing || !available;
       mode.disabled = testing;
       if (testing) el("structure").disabled=true;
@@ -544,7 +545,7 @@
           display(await api.testStructure());
           return;
         }
-        const result=await api.choose(document.defaultView, action==="folder");
+        const result=await api.choose(document.defaultView, true);
         if (!root.isConnected) return;
         if (!result) { display(t("已取消，设置未更改。"));return; }
         if (fromSetup && mode.value==="native") {
@@ -562,7 +563,6 @@
         if (root.isConnected) { refresh();await showWorker(); }
       }
     }
-    el("choose-structure").addEventListener("command",()=>runKit("file"));
     el("choose-folder").addEventListener("command",()=>runKit("folder"));
     el("test-structure").addEventListener("command",()=>runKit("test"));
     setupKit?.addEventListener("command",()=>runKit("folder",true));

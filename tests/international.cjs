@@ -37,7 +37,7 @@ test("Zotero UI language follows the host, never the paper or provider. The supp
     assert.equal(L.t("constructor"),"constructor");
     assert.equal(L.support,null);
     assert.equal(P.serviceLabel(),expected?"OpenAI compatible":"OpenAI 兼容接口");
-    assert.equal(P.ui.options().providers.length,7);
+    assert.equal(P.ui.options().providers.length,8);
     assert.equal((await P.connect(5)).options.langto,"zh-CN");
     assert.deepEqual(writes,[]);assert.equal(rows.length,0);
   }

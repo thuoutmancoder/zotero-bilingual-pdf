@@ -262,8 +262,8 @@ test("release runtime has only built-in translation providers and no competing r
   const files=fs.readdirSync(path.join(__dirname,"../src")).filter(f=>/\.(?:js|xhtml)$/.test(f));
   const blocked=/ZoteroStyle|zoterostyle@|ZoteroPDFTranslate|Zotero\.PDFTranslate|Translate for Zotero|zoteropdftranslate@|ReaderTranslation|bindStyle|pluginService|zoterostyle-fulltext|sfb-import|sfb-engine/i;
   for(const name of files) assert.equal(blocked.test(src(name)),false,name);
-  assert.deepEqual([...V.ui.options().providers].map(([k])=>k),["openai","ollama","custom","deepl","google","cloud","microsoft"]);
-  assert.equal(V.ui.options().selected,"openai");
+  assert.deepEqual([...V.ui.options().providers].map(([k])=>k),["deepseek","openai","ollama","custom","deepl","google","cloud","microsoft"]);
+  assert.equal(V.ui.options().selected,"deepseek");
   assert.ok(V.ui.options().inactive);
   assert.equal(V.serviceLabel(),"请设置翻译服务");
   ctx.Zotero.Prefs.set("bilingualPDF.provider","openai");
@@ -288,7 +288,7 @@ test("never reactivate a dormant login on upgrade, including when the old defaul
   for(const id of [initial,undefined,"","plugin","other","__proto__"]) {
     prefs.set(key,id);
     assert.ok(V.ui.options().inactive);
-    assert.equal(V.ui.options().selected,"openai"); // displayed choice only
+    assert.equal(V.ui.options().selected,"deepseek"); // displayed choice only
     await assert.rejects(V.connect(3),/内置翻译服务/);
   }
   ctx.Services.logins.findLogins=find;

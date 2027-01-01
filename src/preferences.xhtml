@@ -3,7 +3,7 @@
     <button id="sfb-setup-toggle" label="快速设置" aria-controls="sfb-setup"/>
     <button id="sfb-usage-toggle" label="用量统计" aria-controls="sfb-usage" aria-expanded="false"/>
     <spacer flex="1"/>
-    <label id="sfb-release" style="opacity:.75" value="4.0.5"/>
+    <label id="sfb-release" style="opacity:.75" value="4.0.6"/>
   </hbox>
   <html:div id="sfb-usage" hidden="hidden" style="border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:.65em;padding:.9em;margin:.2em 0 .6em">
     <html:strong>本次会话用量</html:strong>
@@ -32,6 +32,7 @@
     <html:div id="sfb-setup-one">
       <html:div>选择服务和译入语言，填写接口信息后点“保存并使用”。界面语言不会改变译入语言。</html:div>
       <html:div>仅“测试连接”会发送一句测试文字。翻译时，所选服务会收到待译内容。</html:div>
+      <html:div>推荐直接选用默认预填的 DeepSeek（deepseek-flash）：速度极快、百页文献成本极低，只需填入 API 密钥点“保存并使用”。</html:div>
     </html:div>
     <html:div id="sfb-setup-two" hidden="hidden">
       <html:div>可以直接使用内置识别。若要加强版面、文字和公式识别，请完整解压与你的系统匹配的可信识别包。</html:div>
@@ -130,6 +131,7 @@
       <menupopup>
         <menuitem value="local" label="本地校订（默认，无追加请求）"/>
         <menuitem value="repair" label="本地校订 + 当前翻译服务补译疑似遗漏"/>
+        <menuitem value="deepseek" label="本地校订 + DeepSeek 模型精校"/>
         <menuitem value="openai" label="本地校订 + OpenAI 兼容模型精校"/>
         <menuitem value="ollama" label="本地校订 + Ollama 模型精校"/>
         <menuitem value="off" label="关闭译文校订"/>
@@ -191,12 +193,11 @@
   <hbox align="center" style="flex-wrap:wrap;gap:.35em">
     <checkbox id="sfb-structure" label="启用本地增强识别" preference="extensions.zotero.bilingualPDF.useStructure"/>
     <button id="sfb-choose-folder" label="选择文件夹并测试…"/>
-    <button id="sfb-choose-structure" label="选择脚本…"/>
     <button id="sfb-test-structure" label="测试本地识别"/>
   </hbox>
   <description id="sfb-platform" style="font-weight:bold"/>
   <description id="sfb-kit-name" style="overflow-wrap:anywhere"/>
-  <description>完整解压可信识别包后选择文件夹，旧版可选择 SFB-Structure.py。插件将运行包内的 Python 和脚本，测试通过后才会启用。</description>
+  <description>完整解压可信识别包后，点“选择文件夹并测试…”选中解压后的文件夹即可。插件将运行包内的 Python 和脚本，测试通过后才会启用。</description>
   <description id="sfb-structure-worker" style="overflow-wrap:anywhere;word-break:break-all;min-width:0"/>
   <description id="sfb-structure-hint" aria-live="polite"/>
   <description>测试只使用本机生成的样页，不发送论文，不消耗翻译额度。</description>

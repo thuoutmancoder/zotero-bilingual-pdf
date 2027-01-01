@@ -47,7 +47,7 @@ audit_exports.py audit_reactions.py batch-smoke.js comparison.cjs editorial.cjs
 fixture-api.js fonts.cjs formula-evidence.cjs formula-ink.cjs line-breaker.cjs local-services.py math-document.cjs ocr_fixture.py ocr-smoke.js
 outputs.cjs paragraphs.cjs parallel_fixture.py parallel-smoke.js prepare.py presentation.cjs print-boundaries.cjs reader-links.cjs
 printed-math.cjs quality.cjs queue-smoke.js reactions.cjs recognition.cjs regressions.cjs
-retained.cjs run-qa.ps1 scan-evidence.cjs scheduling.cjs science.cjs services-smoke.js side-tables.cjs smoke.js standalone.cjs v404-regressions.cjs v405-regressions.cjs verification.cjs verify.py vision.cjs
+retained.cjs run-qa.ps1 scan-evidence.cjs scheduling.cjs science.cjs services-smoke.js side-tables.cjs smoke.js standalone.cjs v404-regressions.cjs v405-regressions.cjs v406-regressions.cjs verification.cjs verify.py vision.cjs
 test_release.py test_portable.py test_audit.py platform.cjs international.cjs desktop_check.py isolated.py synthetic.py
 fixtures/bitmap-geometry.json fixtures/display-geometry.json fixtures/display-math.json
 fixtures/font-radicals.json fixtures/print-math.json fixtures/reaction-geometry.json fixtures/scientific-gold.json

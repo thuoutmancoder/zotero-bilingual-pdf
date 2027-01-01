@@ -479,7 +479,16 @@ var FulltextLocale = (() => {
     "可选。已配置的识别包将继续使用。": "Optional. Your configured kit remains active.",
     "查看样页测试结果后，可返回文库开始翻译。": "Check the sample result, then return to your library to translate.",
     "保存成功后将进入下一步。": "Saving opens the next step.",
-    "本插件与本地识别包永久免费（官方仓库 github.com/thuoutmancoder/zotero-bilingual-pdf），未授权任何店铺售卖；如付费购得请立即退款。": "This plugin and its local recognition kits are free (github.com/thuoutmancoder/zotero-bilingual-pdf) and never sold through third-party stores."
+    "本插件与本地识别包永久免费（官方仓库 github.com/thuoutmancoder/zotero-bilingual-pdf），未授权任何店铺售卖；如付费购得请立即退款。": "This plugin and its local recognition kits are free (github.com/thuoutmancoder/zotero-bilingual-pdf) and never sold through third-party stores.",
+    "推荐直接选用默认预填的 DeepSeek（deepseek-flash）：速度极快、百页文献成本极低，只需填入 API 密钥点“保存并使用”。": "Tip: DeepSeek (deepseek-flash) is pre-filled by default—fast and ultra-low-cost (often under a cent per paper). Just enter your API key and click Save and use.",
+    "本地校订 + DeepSeek 模型精校": "Local checks + DeepSeek editor",
+    "完整解压可信识别包后，点“选择文件夹并测试…”选中解压后的文件夹即可。插件将运行包内的 Python 和脚本，测试通过后才会启用。": "Extract a trusted kit and click Choose folder and test to select the extracted folder. The bundled Python and script run a local test before activation.",
+    "已预填官方接口与最新 deepseek-flash 模型（输入低至 1–2 元/百万 tokens、缓存命中 0.02–0.04 元，整篇论文翻译通常仅需几分钱），填入 API 密钥点“保存并使用”即可。": "Pre-filled with the official endpoint and deepseek-flash ($0.15-$0.30/1M input tokens, $0.003-$0.006 on cache hits; typically under a cent per paper). Just enter your API key and click Save and use.",
+    "可填写根地址、/v1 或完整的 /chat/completions 地址。": "Enter the root URL, /v1 or the full /chat/completions address.",
+    "未找到识别组件，请选择完整解压到本机的识别包文件夹。": "Recognition kit not found. Select a fully extracted local kit folder.",
+    "缺少平台信息，请重新完整解压识别包。": "Missing platform manifest. Extract the entire recognition kit again.",
+    "未找到识别包。请选择完整解压后的识别包文件夹。": "Kit not found. Select the extracted recognition kit folder.",
+    "组件启动被 macOS 拦截或中断。请在终端执行 xattr -dr com.apple.quarantine 后加上解压文件夹路径，再重新选择文件夹。": "macOS blocked or interrupted the local worker. Run xattr -dr com.apple.quarantine on the extracted kit folder in Terminal, then choose the folder again."
   };
   const t = value => en && Object.hasOwn(messages, value) ? messages[value] : value;
 

@@ -16,7 +16,7 @@ function startup() {
     await Zotero.Libraries.userLibrary.waitForDataLoad("item");
     for(let i=0; i<360 && !(Zotero.BilingualPDFSettings && await IOUtils.exists(file("port.txt"))); i++) await wait(100);
     const ui = Zotero.BilingualPDFSettings;
-    if (!ui || ui.options().providers.length !== 7 || ui.options().selected !== "openai") throw new Error("Not an independent service test");
+    if (!ui || ui.options().providers.length !== 8 || ui.options().selected !== "deepseek") throw new Error("Not an independent service test");
     if (!ui.options().inactive) throw Error("No endpoint should be active before a choice is saved");
     // A retired service ID must be inert even when another model is saved.
     const set=(k,v)=>Zotero.Prefs.set("bilingualPDF."+k,v);
@@ -96,12 +96,12 @@ function startup() {
     report.locale=Zotero.locale;
     report.meter={total,local,categories};
     if (total.pending || total.failed || total.sent<=0 || total.received<=0
-      || JSON.stringify(total)!==JSON.stringify(local) || categories.test.requests!==7
+      || JSON.stringify(total)!==JSON.stringify(local) || categories.test.requests!==8
       || !categories.translation.requests || !categories.review.requests || categories.formula.requests
       || recent.length!==4 || active.length
-      || recent.reduce((n,row)=>n+row.requests,0)!==total.requests-7)
+      || recent.reduce((n,row)=>n+row.requests,0)!==total.requests-8)
       throw Error("Local requests missing, attributed to the wrong category or counted twice");
-    report.ok=report.tested.length===7 && report.failures.length===0;
+    report.ok=report.tested.length===8 && report.failures.length===0;
   }
   run().catch(e=>{report.error=String(e);}).finally(async()=>{
     await IOUtils.writeUTF8(file("result.json"), JSON.stringify(report));

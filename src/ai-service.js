@@ -33,13 +33,13 @@ var FulltextAIService = (() => {
   let stopped=false;
 
   let choosing=false;
-  async function choose(win, folder=false) {
+  async function choose(win, folder=true) {
     if (choosing) throw Error("正在验证另一个识别包，请稍候。");
     choosing=true;
     try { return await selectAndTest(win,folder); }
     finally { choosing=false; }
   }
-  async function selectAndTest(win, folder) {
+  async function selectAndTest(win, folder=true) {
     const name="SFB-Structure.py";
     const picker=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
     const en=globalThis.FulltextLocale?.en;
@@ -71,6 +71,9 @@ var FulltextAIService = (() => {
     async function run(image,check,parse=false,hints=[]) {
       return FulltextScheduler.bounded(async register=>{
         register(close);
+        const launchMsg = () => kit?.kit?.startsWith("macos-")
+          ? "组件启动被 macOS 拦截或中断。请在终端执行 xattr -dr com.apple.quarantine 后加上解压文件夹路径，再重新选择文件夹。"
+          : "组件启动失败，请检查程序及同目录的依赖文件。";
         if (!proc) {
           kit = await FulltextPlatform.resolve(path);
           const command = kit.command;
@@ -78,7 +81,11 @@ var FulltextAIService = (() => {
           if (dead||stopped) throw Error("已停止识别。");
           // Older PP-Structure workers require an explicit final argument.
           // Ignore obsolete device settings, including on an in-place update.
-          proc=await Subprocess.call({command,arguments:["-I","-B","-u",path,"CPU"],stderr:"pipe"});
+          try {
+            proc=await Subprocess.call({command,arguments:["-I","-B","-u",path,"CPU"],stderr:"pipe"});
+          } catch {
+            throw Error(launchMsg());
+          }
           if (dead||stopped) { close();throw Error("已停止识别。"); }
           // On Windows the GUI has no inherited stderr handle. Give the
           // worker its own pipe and drain it without logging document data.
@@ -90,8 +97,15 @@ var FulltextAIService = (() => {
         try {
           const head=parse?"S"+JSON.stringify(hints)+"\t":"L";
           await proc.stdin.write(head+image.slice(image.indexOf(",")+1)+"\n");
-        } catch { throw Error("组件启动失败，请检查程序及同目录的依赖文件。"); }
-        const length=await proc.stdout.readUint32();
+        } catch { throw Error(launchMsg()); }
+        let length;
+        try { length=await proc.stdout.readUint32(); }
+        catch (err) {
+          if (kit?.kit?.startsWith("macos-") && err?.code !== "DEADLINE_EXCEEDED" && !dead && !stopped) {
+            throw Error(launchMsg());
+          }
+          throw err;
+        }
         if (length<2 || length>1500000) throw Error("本地组件响应格式错误。");
         const result=await proc.stdout.readJSON(length);
         if (!Array.isArray(result?.regions) || !cpu(result.device) ||

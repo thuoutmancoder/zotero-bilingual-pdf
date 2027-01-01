@@ -25,7 +25,7 @@ var FulltextVision = (() => {
   const probePrompt = "Read the six digits in the test image. Respond only with JSON containing a single string field code with exactly those six digits.";
   const roles=new Set(["formula","inline","paragraph","heading","caption","table","figure"]);
   const flows=new Set(["start","middle","end","none"]);
-  const supported=name=>name==="openai"||name==="ollama";
+  const supported=name=>name==="deepseek"||name==="openai"||name==="ollama";
   function permitted(name,config){
     return supported(name) && config?.detection==="vision" && typeof config.model==="string" && !!config.model.trim();
   }
