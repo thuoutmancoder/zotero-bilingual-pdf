@@ -103,11 +103,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public", type=Path, default=ROOT/"release"/release.VERSION/"发布文件")
     parser.add_argument("--out", type=Path, default=ROOT/"release"/release.VERSION/"设备试用")
+    parser.add_argument("--platform", choices=sorted(LABEL), help="Build or verify one platform only")
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     sums = ""
-    for platform in LABEL:
+    selected = [args.platform] if args.platform else list(LABEL)
+    if args.platform and any((args.out / filename(p)).exists() for p in LABEL if p not in selected):
+        parser.error("Use a separate --out for a single platform or omit --platform to check both.")
+    for platform in selected:
         path = args.out / filename(platform)
         digest = make(platform, args.public, path, args.verify)
         sums += f"{digest}  {path.name}\n"

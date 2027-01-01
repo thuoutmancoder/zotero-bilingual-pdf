@@ -147,7 +147,7 @@ var FulltextTranslation = (() => {
         check();
         const result = await pending.get(i);
         check();
-        await consume(result, i, { check });
+        await consume(result, i, { check, owner: job.owner });
         check();
         pending.delete(i);
         rendered++;
@@ -342,6 +342,10 @@ var FulltextTranslation = (() => {
     }
     if (srcWords.length < 4) {
       const anyWords = src.match(/\b[A-Za-z]{2,}\b/g) || [];
+      // A provider can echo the right formula, yet erase every word
+      // around it. Exclude bare expressions, labels and lists of terms.
+      if (anyWords.length >= 2 && /\b[A-Za-z][a-z]{3,}\b/.test(src) &&
+          FulltextText.hasPhantomMarker(result) && !/\p{L}/u.test(FulltextText.stripPhantomMarkers(res))) return true;
       if (anyWords.length >= 2 && norm(src) === norm(res) && proseSignalRE.test(src)) return true;
       return false;
     }
@@ -401,11 +405,14 @@ var FulltextTranslation = (() => {
   }
 
   async function page(api, options, texts, number, total, job) {
-    const masks = texts.map(text => {
+    const stats=job.quality ? (job.quality.scientific??={}) : undefined;
+    const masks = texts.map((text,index) => {
       const label = FulltextText.label(text, options.langto);
       if (label !== undefined) return { input: text, keep: true, label };
       if (FulltextText.isEquation(text) || FulltextText.isSymbolLabel(text)) return { input: text, keep: true };
-      return FulltextText.maskFormulas(text);
+      const group=job.groups?.[index];
+      const hints=group?.text===text ? group.inlineEvidence : undefined;
+      return FulltextText.maskFormulas(text,{hints,stats});
     });
     const parts = masks.map(mask => mask.keep ? [mask.input] : FulltextText.split(mask.input));
     const requests = parts.flatMap((group, block) => group.map((text, index) => ({ text, block, index, mask: masks[block] })));
@@ -563,7 +570,23 @@ var FulltextTranslation = (() => {
       if (mask.keep) return mask.label ?? text;
       const label = FulltextText.label(text, options.langto);
       if (label !== undefined) return label;
-      const translated = await requestWithRetry(text, block);
+      let translated = await requestWithRetry(text, block);
+      if(missingReferences(text,translated)){
+        const guard=FulltextIntegrity.citationGuard(text);
+        // This last, optional repair uses the shared throttle. Keep the
+        // draft and its review warning if the provider is unavailable,
+        // reorders the references, or breaks a measurement or a formula.
+        if(guard){
+          const reply=await optionalReview(null,guard.input,null,"references");
+          if(reply?.status==="success"){
+            const recovered=guard.restore(FulltextText.normalize(reply.result.trim()));
+            if(recovered && !suspiciousBatchPair(text,recovered,options.langto)){
+              const fixed=FulltextText.restore(text,recovered);
+              if(!mask.restore || mask.restore(text,fixed)!==null)translated=fixed;
+            }
+          }
+        }
+      }
       if (!mask.restore) {
         let out = translated;
         if (FulltextText.hasPhantomMarker(out)) {
@@ -586,15 +609,7 @@ var FulltextTranslation = (() => {
           // A fluent response may have silently dropped a minus or rendered
           // two distinct primed variables as the same symbol. Check every
           // occurrence before accepting the unprotected response.
-          const sensitive = pieces.filter(p => p.math && /[′″‴√∝≈=\p{Script=Greek}]|[−-]\s*\d|[A-Za-z]<su[bp]>|\[\d/u.test(p.text));
-          const canonical = s => s.replace(/\s+/gu, "").replace(/[–-]/g,"−");
-          let remaining = canonical(fallback);
-          if (sensitive.every(part => {
-            const expected = canonical(part.text);
-            if (!remaining.includes(expected)) return false;
-            remaining = remaining.replace(expected, "\0");
-            return true;
-          })) return FulltextText.cleanPunctuation(fallback);
+          if (FulltextText.faithfulFallback(pieces,fallback))return FulltextText.cleanPunctuation(fallback);
         }
       }
       // Fallback 2: keep original expressions and translate the prose only.
@@ -677,7 +692,7 @@ var FulltextTranslation = (() => {
             }
             if (!again.length) return;
             batch = again;
-          } else if (res?.status === 413 || res?.status === 422) {
+          } else if (res?.status === 413 || res?.status === 422 || res?.status === "truncated") {
             // Batch too large or unsupported structure. Only these format
             // failures and individual invalid entries may fall back to singles.
             for (const req of batch) fromBatch(req);
@@ -771,7 +786,9 @@ var FulltextTranslation = (() => {
         reply=await FulltextScheduler.request(()=>{
           if (cooling()) return {stop:true};
           return FulltextScheduler.bounded(register=>reviewer ? reviewer(passage,register) :
-            api.translate(text,{...options,documentTitle:"",reviewRequest:true},register),FulltextScheduler.timeout(),check);
+            api.translate(text,mode==="references" ?
+              {...options,documentTitle:text.length<28?"":options.documentTitle,retryAttempt:true} :
+              {...options,documentTitle:"",reviewRequest:true},register),FulltextScheduler.timeout(),check);
         },check,options.itemID);
       } catch (err) { check(); reply=err; }
       check();
@@ -785,9 +802,10 @@ var FulltextTranslation = (() => {
       }
       return {stop:!!(reply?.stop || !retry || retry.limited || !reply?.status)};
     }
-    const output=job.editor ? await job.editor.page(number,texts,drafts,masks,{
+    const prepared=job.verification?.prepare(number-1,drafts) ?? drafts;
+    const output=job.editor ? await job.editor.page(number,texts,prepared,masks,{
       check,request:optionalReview,progress:()=>progress("正在核对译文…")
-    }) : drafts;
+    }) : prepared;
     check();
     for (const [index,result] of output.entries()) {
       if (masks[index].keep) continue;

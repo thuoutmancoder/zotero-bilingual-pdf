@@ -24,7 +24,7 @@ function env(locale="en-US", config={}) {
     FulltextScheduler:{bounded:task=>task(()=>{}),request:task=>task(),timeout:()=>30000}
   });
   const run=(name,code=read(name+".js"))=>vm.runInContext(code,ctx,{filename:name+".js"});
-  for(const name of ["locale","usage","fonts","providers","output","comparison","inline-math","text","integrity","composition","scholarly","proof","editorial"])run(name);
+  for(const name of ["science","math-document","scientific-spans","paragraphs","line-breaker","vision","locale","usage","fonts","providers","output","comparison","inline-math","text","integrity","composition","scholarly","proof","editorial"])run(name);
   return {c:ctx,run,prefs,rows,writes,M:ctx.FulltextUsage,L:ctx.FulltextLocale,P:ctx.FulltextProviders};
 }
 
@@ -70,12 +70,21 @@ test("Both languages recognize six archived output types even after changing the
         for(const {c} of [en,zh]) {
           assert.ok(c.FulltextOutput.isResult(item),type.title);
           assert.equal(c.FulltextComparison.isCandidate(item),type.kind==="dual",type.title);
+        assert.equal(c.FulltextComparison.isSpread(item),type.kind==="spread",type.title);
         }
       }
     }
   }
   for(const {c} of [en,zh]) {
     const C=c.FulltextComparison;
+    assert.equal(C.format(make("renamed","Paper - 左右并排 - 2.1.0.pdf")),"Spread");
+    assert.equal(C.format(make("01 Lv 2022 - 左右并排 - 2.1.0","renamed.pdf")),"Spread");
+    assert.equal(C.format(make("Paper - Columns side by side","renamed.pdf")),"ColumnSpread");
+    assert.equal(C.format(make("Side by side · Paper","renamed.pdf")),"Spread");
+    assert.equal(C.format(make("renamed","Paper - 双语逐页.pdf")),"Dual");
+    assert.equal(C.format(make("左右并排 · 双语全文翻译","Paper - 双语全文.pdf")),"Spread");
+    assert.equal(C.format(make("Side by side effects","raw.pdf")),null);
+    assert.equal(C.format(make("双语全文 · Paper","Paper - 左右并排.pdf")),"Dual");
     assert.ok(!c.FulltextOutput.isResult(make("Translation of genes","Translation.pdf")));
     assert.ok(c.FulltextOutput.isResult(make("重排对照 · Paper","x.pdf")));
     for(const [translation,extra] of [["译 ","补 "],["Translation ","Extra "]]) {
@@ -94,6 +103,16 @@ test("Numbers and symbols remain reviewable in English, independent of Chinese p
   assert.match(t,/4, 7/);assert.match(t,/decimal/);assert.match(t,/equation/);
   const message=c.FulltextEditorial.summary({displays:[4,7],pending:3,pages:[2,3],unavailable:true,paused:true,skipped:true});
   assert.match(message,/Check 2 equations/);assert.doesNotMatch(t+message,/\p{Script=Han}/u);
+});
+
+test("English history translates review reasons and edits, including early returns",()=>{
+  const {c,L}=env(), S=c.FulltextScholarly;
+  const aliases=S.dictionary([{text:"Small nanoclusters (NCs) exhibit unique behavior."}]);
+  const samples=[S.edit("i) NCs.","i) NCs。",aliases),S.edit("ii) MXenes.","ii) MXenes。",aliases)];
+  assert.ok(samples.every(v=>v.changes.length===1));
+  const labels=[...Object.values(c.FulltextProof.labels),...samples.flatMap(v=>v.changes)];
+  for(const [,s] of read("scholarly.js").matchAll(/(?:apply\("|changes:\[")([^"]+)"/gu))labels.push(s);
+  for(const label of labels)assert.doesNotMatch(L.t(label),/\p{Script=Han}/u,label);
 });
 
 test("Parallel request counters track UTF-8, binary sends, failure, loopback, late events and bounded history",()=>{
@@ -196,4 +215,25 @@ test("Opt-in equation upload, extraction and deletion use the same per-document 
   assert.equal(v.categories.formula.requests,3);assert.equal(v.total.pending,0);
   assert.equal(v.total.requests,3);assert.equal(v.total.sent,rows[0].data.byteLength+Buffer.byteLength(rows[1].data));
   assert.equal(v.recent[0].requests,3);
+});
+
+test("the queued scan check does not read logins or permit a change to the selected destination",async()=>{
+  const {P,c,prefs,rows}=env();
+  let reads=0;
+  c.Services.logins.searchLoginsAsync=async()=>{reads++;return [];};
+  const selected=P.selection();
+  assert.ok(!selected.inactive);
+  selected.check();
+  for(const [key,value] of [["provider","google"],["allowFormulaUpload",true],["proofMode","ollama"],["latexEquations",false]]){
+    const old=prefs[key];prefs[key]=value;
+    assert.throws(()=>selected.check(),/翻译服务设置已改变/);
+    prefs[key]=old;selected.check();
+  }
+  assert.equal(reads,0);assert.equal(rows.length,0);
+  prefs.provider="unconfigured";
+  assert.equal(P.selection().inactive,true);
+  prefs.provider="openai";
+  await P.ui.forget("ollama");selected.check();
+  await P.ui.forget("openai");prefs.provider="openai";
+  assert.throws(()=>selected.check(),/翻译服务设置已改变/);
 });

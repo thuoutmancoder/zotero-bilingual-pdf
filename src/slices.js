@@ -127,9 +127,8 @@ var FulltextSlices = (() => {
     });
   }
 
-  async function split(doc, embedded, parts) {
-    await embedded.embed();
-    return formParts(doc.context, embedded.ref, identity, parts, new Set());
+  function split(doc, ref, parts) {
+    return formParts(doc.context, ref, identity, parts, new Set());
   }
 
   return { split };

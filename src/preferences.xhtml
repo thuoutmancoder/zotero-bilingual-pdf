@@ -3,7 +3,7 @@
     <button id="sfb-setup-toggle" label="快速设置" aria-controls="sfb-setup"/>
     <button id="sfb-usage-toggle" label="用量统计" aria-controls="sfb-usage" aria-expanded="false"/>
     <spacer flex="1"/>
-    <label id="sfb-release" style="opacity:.75" value="3.0.1"/>
+    <label id="sfb-release" style="opacity:.75" value="4.0.5"/>
   </hbox>
   <html:div id="sfb-usage" hidden="hidden" style="border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:.65em;padding:.9em;margin:.2em 0 .6em">
     <html:strong>本次会话用量</html:strong>
@@ -51,6 +51,7 @@
       <html:div id="sfb-setup-current"/>
       <html:div>选择新格式后只保存并打开该格式。多选和单栏选项可在下方“默认生成文件”调整。</html:div>
     </html:div>
+    <html:div id="sfb-free-notice" style="margin-top:.35em;font-size:.92em;opacity:.82;overflow-wrap:anywhere">本插件与本地识别包永久免费（官方仓库 github.com/thuoutmancoder/zotero-bilingual-pdf），未授权任何店铺售卖；如付费购得请立即退款。</html:div>
     <hbox align="center" style="margin-top:.4em;flex-wrap:wrap;gap:.35em">
       <button id="sfb-setup-back" label="上一步"/>
       <button id="sfb-setup-next" label="下一步"/>
@@ -75,6 +76,19 @@
       </html:div>
       <label data-sfb="model" value="模型" control="sfb-model"/>
       <html:input data-sfb="model" id="sfb-model" type="text" placeholder="填写服务支持的模型名"/>
+      <label value="识别方式" control="sfb-detection"/>
+      <menulist id="sfb-detection" style="min-width:0">
+        <menupopup>
+          <menuitem value="local" label="本地识别（默认）"/>
+          <menuitem value="vision" label="视觉模型辅助"/>
+        </menupopup>
+      </menulist>
+      <label id="sfb-vision-label" value="视觉模型" control="sfb-vision-model"/>
+      <hbox id="sfb-vision-fields" align="center" style="flex-wrap:wrap;gap:.3em">
+        <html:input id="sfb-vision-model" type="text" style="min-width:8em;flex:1" maxlength="256" placeholder="留空使用翻译模型"/>
+        <button id="sfb-test-vision" label="测试图片输入" tooltiptext="仅发送一张随机数字测试图，可能计费"/>
+      </hbox>
+      <description id="sfb-detection-note" style="grid-column:1 / -1" aria-live="polite"/>
       <label data-sfb="region" value="区域" control="sfb-region"/>
       <html:input data-sfb="region" id="sfb-region" type="text" placeholder="全局资源可留空"/>
       <label data-sfb="direct" value="语言" control="sfb-from"/>
@@ -164,6 +178,7 @@
     </menulist>
   </html:div>
   <description id="sfb-recognition-hint" style="margin:.5em 0"/>
+  <description>暂不支持图片型 PDF 的全文翻译。含文字正文和部分扫描页的文献仍可翻译。</description>
   <checkbox id="sfb-ocr-verify" label="核对可疑的负号、科学符号及单位" preference="extensions.zotero.bilingualPDF.ocrVerify"/>
   <checkbox id="sfb-ocr-cache" label="在本次 Zotero 会话中复用识别结果" preference="extensions.zotero.bilingualPDF.ocrCache"/>
   <hbox align="center" style="flex-wrap:wrap;margin:.4em 0">

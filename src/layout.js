@@ -1,4 +1,4 @@
-/* global Zotero, Cu, FulltextText, FulltextTypesetter, FulltextReading, FulltextScheduler, FulltextPrintedMath, PDFLib */
+/* global Zotero, Cu, FulltextText, FulltextTypesetter, FulltextReading, FulltextVerification, FulltextScheduler, FulltextPrintedMath, FulltextMathArt, PDFLib */
 // Use the same positioned characters and graphics renderer as Zotero's PDF viewer.
 "use strict";
 
@@ -45,18 +45,31 @@ var PDFLayout = (() => {
   // MathTime italic fonts sometimes identify Greek letters by their
   // original TeX slot names. Their PDF byte offsets vary for each subset.
   const mathTimeItalic = name => /^(?:One)?mtmigu[A-Z]{0,6}$/i.test(fontFamilyName(name));
-  const mathTimeNames = { "/SYN":"μ", "/DC1":"η", "/ESC":"σ", "/EM":"π", "/CR":"γ" };
+  const mathTimeNames = { "/SYN":"μ", "/DC1":"η", "/ESC":"σ", "/EM":"π", "/CR":"γ",
+    "/NAK":"λ", "/DC2":"θ", "/CAN":"ξ", "/Gamma1":"Γ", "/NUL":"Γ", "/phi1":"φ",
+    "/ogonek":"α", "/dotlessi":"δ", "/caron":"β", "/breve":"ε" };
+  // Pillar 5: Recover SMP Mathematical Alphanumeric Symbols (U+1D400..U+1D7FF)
+  // truncated to 16 bits (U+D400..U+D7FF) by buggy publisher /ToUnicode CMaps.
+  const isMathLikeFont = name => isMathFont(name) || /(?:Math|STIX|Cambria|Euclid|CMMI|CMSY|MTMI|MTSY|Pazo)/i.test(fontFamilyName(name));
+  function recoverTruncatedMathCode(family, str) {
+    if (!str || str.length !== 1 || !isMathLikeFont(family)) return str;
+    const cp = str.charCodeAt(0);
+    if (cp >= 0xd400 && cp <= 0xd7ff) return String.fromCodePoint(cp + 0x10000).normalize("NFKC");
+    return str;
+  }
   // These Type 1 faces name their glyphs independently of the code
   // assigned in each subset. Unknown names are intentionally left alone.
   const piBrackets = {"/H20849":"(", "/H20850":")", "/H20851":"[", "/H20852":"]",
     "/H20853":"{", "/H20854":"}"};
   const piNames = {
-    "MathematicalPi-Three": {...piBrackets, "/H11011":"∼"},
+    "MATHG-1A": {"/H9251":"α","/H9252":"β","/H9253":"γ","/H9258":"θ","/H9262":"μ","/H9266":"π"},
+    "MathematicalPi-Three": {...piBrackets, "/H11011":"∼","/H20873":"(","/H20874":")"},
     "Universal-GreekwithMathPi": {...piBrackets,"/H20858":"∑"},
     "Universal-NewswithCommPi": {"/H11032":"′", "/H11033":"″"},
     "MathematicalPi-One": {"/H9251":"α", "/H9253":"γ", "/H9254":"δ", "/H9255":"ε",
-      "/H9262":"μ", "/H9024":"Ω", "/H11001":"+", "/H11002":"−", "/H11003":"×",
-      "/H11005":"=", "/H11006":"±", "/H11022":">"}
+      "/H9261":"λ", "/H9262":"μ", "/H9263":"ν", "/H9268":"σ", "/H9271":"υ",
+      "/H9004":"Δ", "/H9024":"Ω", "/H11001":"+", "/H11002":"−", "/H11003":"×",
+      "/H11005":"=", "/H11006":"±", "/H11021":"<", "/H11022":">"}
   };
 
   // In the TeX symbol layout 0x30 is a prime and 0x31 is infinity.
@@ -64,7 +77,7 @@ var PDFLayout = (() => {
   const mthSyNMap = { "0": "′", "1": "∞", "¼": "=", "ð": "(", "Þ": ")", "þ": "+", "!": "→", j: "|", h: "⟨", i: "⟩", "½": "[", p:"√" };
   const mthItMap = { ":": ".", ";": ",", "=": "/", "\x0f": "ε" };
   const pi2Map = { a: "α", b: "β", g: "γ", d: "δ", e: "ε", z: "ζ", h: "η", q: "θ", y: "θ", t: "τ", i: "ι", k: "κ", l: "λ", m: "μ", n: "ν", x: "ξ", p: "π", r: "ρ", s: "σ", u: "υ", f: "φ", c: "χ", j: "φ", w: "χ", o: "ω", D: "Δ", G: "Γ", L: "Λ", P: "Π", S: "Σ", F: "Φ", O: "Ω" };
-  const pi1Map = { m: "µ", a: "α", p: "π", D: "Δ", g: "γ", b: "β", d: "δ", e: "ε", s: "σ", w: "ω", O: "Ω" };
+  const pi1Map = { m: "µ", a: "α", p: "π", D: "Δ", g: "γ", b: "β", d: "δ", e: "ε", j: "φ", s: "σ", w: "ω", O: "Ω" };
   const psmpMap = { l: "μ", D: "Δ", X: "Ω", a: "α", b: "β", c: "γ", d: "δ", e: "ε", h: "θ", p: "π", q: "ρ", s: "σ", w: "ω" };
   // A distinct publisher encoding. These are glyph slots, not the
   // keyboard transliterations used by the Symbol or AdvPi fonts.
@@ -73,45 +86,55 @@ var PDFLayout = (() => {
   const symbolMap = { "®": "→", D: "Δ", a: "α", b: "β", g: "γ", d: "δ", e: "ε", l: "λ", m: "μ", p: "π", r: "ρ", s: "σ", t: "τ", q: "θ", f: "φ", w: "ω", W: "Ω", F: "Φ" };
 
   const legacySymbols = {
+    // The italic Symbol face carries Greek variables. The companion
+    // Minion/Times italic runs in the same equation carry Latin variables.
+    "EuclidSymbol-Italic": { ...symbolMap, x:"ξ", z:"ζ", h:"η", i:"ι", k:"κ", n:"ν", c:"χ", y:"ψ" },
+    EuclidSymbol: { "¢":"′", "\uf0a2":"′", "\uf0b2":"″", "\uf0b1":"±", "-":"−" },
     AdvPi2: { ...pi2Map, "?":"→" },
     "AdvMPi-One": { "2":"−" },
     AdvPi1: { ...pi1Map, "4":">", "6":"×", "8":"°", "’":"′", "{":"†" },
     AdvPi3: { "5":"≪" },
-    AdvGRTI: {m:"μ",e:"ε"},
-    AdvGRTU: {p:"π"},
+    AdvGRTI: {m:"μ",e:"ε",d:"δ"},
+    AdvGRTU: {p:"π",a:"α"},
     AdvMacMthSyN: mthSyNMap,
     AdvMT_SY: mthSyNMap,
     AdvMT_MI: { ...mthItMap, '"': "ε" },
-    AdvP4C4E74: { ...mthSyNMap, '"': "↑", "#":"↓" },
+    AdvP4C4E74: { ...mthSyNMap, '"': "↑", "#":"↓", "/":"∝" },
+    AdvTT432ab7ab: { Y:"→" },
     AdvT377: { "ß":"©" },
     AdvMacMthIt: mthItMap,
     AdvP4C4E51: mthItMap,
     // The same byte can denote a digit in body type, an operator in one
     // subset, or a prime in another. Never remap digits based on text alone.
-    AdvP43B38B: { a:"α", b:"β", c:"γ", d:"δ", e:"ε", l:"λ", m:"μ", p:"π", r:"ρ", s:"σ" },
+    AdvP43B38B: { a:"α", b:"β", c:"γ", d:"δ", e:"ε", l:"λ", m:"μ", p:"π", r:"ρ", s:"σ", W:"Φ" },
     // WinAnsi-encoded Greek and dash faces. In body fonts the same e
     // can be a letter or an exponent, so decode before joining runs.
-    AdvP4721B4: advGreek,
+    AdvP4721B4: { ...advGreek,k:"κ" },
     AdvPS4721B4: advGreek,
     AdvPS4731B1: { N:"∞", f:"∝" },
-    AdvP3F4C13: advGreek,
-    AdvPS3F4C13: advGreek,
-    AdvPS44A44B: { e: "–", "$":"·", "]":"=" },
+    AdvP3F4C13: { ...advGreek,k:"κ",D:"Δ" },
+    AdvPS3F4C13: { ...advGreek,D:"Δ",c:"χ",G:"Γ" },
+    MathematicalPiOneOblique: { a:"α", b:"β", g:"γ", m:"μ" },
+    AdvPS44A44B: { e: "–", d:"—", "$":"·", "]":"=" },
     AdvPS7DA6: { "#":"≤", "$":"≥" },
-    AdvPS3FDD77: { z:"≈", ".":"…" },
+    AdvPS3FDD77: { z:"≈", w:"∼", "+":"°", ".":"…" },
+    AdvPS4C0356: { C:"⟨", D:"⟩" },
     AdvPS40C6FB: { "/":"→", "4":"↔", "Y":"↓", "[":"↑" },
     AdvPS480274: { O:"Δ" },
     AdvPS4BD310: { a:"α", b:"β" },
     AdvP414BFB: { "5": "=", "2": "−", "1": "+" },
     AdvP7DA6: { "9": "′", "0": "″", "?": "·", "2":"−", "5":"=", ",":"<", ".":">", ">":"≥" },
     AdvP7DB7: { ",": "∼" },
+    AdvP7DED: { "9":"′", "2":"−" },
+    AdvP7CAC: { H:"®", R:"→" },
+    AdvP435818: { I:"∥" },
     AdvP3EAA99: { D:"Δ", V:"Ω", W:"Φ", a:"α", b:"β", c:"γ", d:"δ", e:"ε", h:"θ", l:"λ", m:"μ", p:"π", "*":"∗" },
     AdvP3ECA66: { m:"μ" },
     AdvP40798: { "~": "=", "{": "−", z: "+", "¡":"±" },
     AdvP42A1B7: { "!":"©" },
     AdvP42B8DE: { "=":"⇌" },
     AdvP4353FA: { "(":"≤" },
-    AdvP4383EF: { a:"α", c:"γ", l:"λ", m:"μ", s:"σ" },
+    AdvP4383EF: { a:"α", c:"γ", e:"ε", l:"λ", m:"μ", s:"σ" },
     AdvP4980C: { v:"<", w:">" },
     AdvP3F0CD3: { "0":"°", "5":"=" },
     AdvP43A417: { a:"α", b:"β", c:"γ", d:"δ", e:"ε", m:"μ" },
@@ -126,10 +149,16 @@ var PDFLayout = (() => {
     AdvPSMSAM10: { "6":"≤" },
     // This italic face uses TeX's Greek alphabet order. Its r and s
     // slots are conductivity and relaxation time in typical equations.
-    AdvPSMP10: { ...psmpMap, k:"λ", n:"ξ", r:"σ", s:"τ", U:"Φ", x:"ω" },
-    AdvPSMP13: psmpMap,
+    AdvPSMP10: { ...psmpMap, g:"η", k:"λ", m:"ν", n:"ξ", r:"σ", s:"τ", U:"Φ", x:"ω" },
+    AdvPSMP11: { l:"μ" },
+    AdvPSMP12: { h:"θ" },
+    // Upright Greek capitals. H is a theta, including when superscripted
+    // on a thermodynamic quantity. The italic MP10 slots are different.
+    AdvPSMP13: { ...psmpMap, H:"Θ", "/":"ϕ" },
+    AdvPSMP1: { "Æ":"·" },
     AdvPSMPi6: { h: "□" },
-    AdvPSSym: { "¢": "′", "ﬁ": "→" },
+    AdvPSSym: { "¢": "′", "ﬁ": "→", "ª":"©", D:"Δ" },
+    ESSTIXFive: { e:"–" },
     AdvTir_symb: { "9":"×", B:"≤" },
     // These chemistry faces use Latin slots for bonds, operators and
     // Greek letters. Preserve ordinary English and alloy labels elsewhere.
@@ -157,10 +186,69 @@ var PDFLayout = (() => {
     const [text,width]=advTimesSlots[code];
     if(Math.abs(advance-width)<.012)return text;
   }
+  // Use the advance in the font program, not the height of the read
+  // character box. The latter can be reduced for a raised mark.
+  function publisherMark(family,code,advance,text) {
+    // These Identity-H fonts use the fullwidth G for a hyphen and a
+    // private glyph for a full stop. The ordinary Latin G has a different
+    // CID and remains a letter even in the middle of a name.
+    if((family==="E-BZ" || family==="E-HZ") && Math.abs(advance-1)<.001){
+      const period=family==="E-BZ"?4272:4246;
+      if(code===period && text==="\u{1001B0}")return ".";
+      if(code===period+1 && text==="Ｇ")return "-";
+      if(family==="E-BZ" && code===2774 && text==="\u{100170}")return "·";
+    }
+    // These slots can also occur as real text. Require the exact
+    // embedded symbol face, encoded byte and horizontal advance.
+    if(family==="AdvP0023") {
+      if(code===92 && text==="\\" && Math.abs(advance-.895)<.006)return "−";
+      if(code===102 && text==="f" && Math.abs(advance-.635)<.006)return "=";
+    }
+    if(family==="AdvPS.MH4" && code===50 && text==="2" && Math.abs(advance-.833)<.006)return "−";
+    // Two legacy fonts map the byte '5' to different operators. An
+    // AdvP3F0CD3 ratio has a .552 em advance, not the .833 em equals
+    // sign from AdvP414BFB. Use the embedded metric in both reading paths.
+    if(family==="AdvP3F0CD3" && code===53 && text==="5" && Math.abs(advance-.552)<.006)return "∶";
+    if(family==="AdvPSMSAM10" && code===43 && text==="+" && Math.abs(advance-.781)<.006)return "≑";
+    if(family==="AdvPSSym" && code===183 && text==="·" && Math.abs(advance-.552)<.006)return "×";
+    if(family==="AdvPSMP11" && code===99 && text==="c" && Math.abs(advance-.5)<.006)return "γ";
+    if(family==="AdvTA42" && code===110 && text==="n" && Math.abs(advance-.604)<.003)return "*";
+    if(family==="AdvEls-ent5" && code===90 && text==="Z" && Math.abs(advance-.979)<.003)return "≥";
+    if(family==="AdvPSMPE2" && code===111 && text==="o" && Math.abs(advance-.5)<.003)return "∂";
+    if(family==="AdvPSMP13" && Math.abs(advance-.666)<.003) {
+      if(code===114 && text==="r")return "σ";
+      if(code===120 && text==="x")return "ω";
+    }
+    if(family==="Universal-NewswithCommPi" && code===122 && text==="z" && Math.abs(advance-.222)<.005)return "·";
+    if(family==="AdvPSSym" && code===130 && text==="‡" && Math.abs(advance-.552)<.006)return "≥";
+    if(family!=="AdvPi3" || !(Math.abs(advance-1)<.006))return;
+    if(code===35 && text==="#")return "©";
+    if(code===49 && text==="1")return "®";
+  }
   function legacyGlyph(glyph) {
     const family = fontFamilyName(glyph.fontName);
     const font = legacySymbols[family];
     const key = glyph.u || glyph.c;
+    // Pillar 5: Recover truncated 16-bit Mathematical Alphanumeric Symbols in math/STIX fonts.
+    const recovered = recoverTruncatedMathCode(family, key);
+    if (recovered && recovered !== key) {
+      return { ...glyph, c: recovered, u: recovered };
+    }
+    // In MathTime these glyphs report Latin/diacritic names in Differences,
+    // and in other fonts they can be genuine Turkish/Polish letters or accents.
+    if(mathTimeItalic(family) && (key==="ı" || key==="˛" || key.trim()==="\u0328" || key==="ˇ" || key==="\u02c7")){
+      const c=key==="ı" ? "δ" : (key==="ˇ" || key==="\u02c7") ? "β" : "α";
+      return {...glyph,c,u:c};
+    }
+    if (key==="\uf0a0" && /^AdvTT[\da-f]{8}\+f0$/i.test(family))
+      return {...glyph,c:" ",u:" "};
+    if((family==="Symbol" || family==="SymbolMT") && key==="\uf6d9")
+      return {...glyph,c:"©",u:"©"};
+    if(glyph.rect && !glyph.rotation && /^(?:AdvPSMP11|AdvPSSym|AdvP3F0CD3|Universal-NewswithCommPi)$/.test(family)){
+      const advance=(glyph.rect[2]-glyph.rect[0])/glyph.fontSize;
+      const c=publisherMark(family,key?.charCodeAt(0),advance,key);
+      if(c)return {...glyph,c,u:c};
+    }
     if(family.startsWith("AdvTimes") && glyph.rect && !glyph.rotation){
       const advance=(glyph.rect[2]-glyph.rect[0])/glyph.fontSize;
       const code=({"Æ":174,"Ø":175,"Å":129,"Ç":130,"±":177})[glyph.c?.normalize("NFC")];
@@ -169,7 +257,7 @@ var PDFLayout = (() => {
     }
     if (/^AdvOT[\da-f]{8}(?:\.[BI]+)?\+e[01]$/i.test(family)) {
       const expansion=family.endsWith("+e1") ? ({"\ue103":"fi","\ue104":"fl"})[key] :
-        key==="\ue09d" ? "ft" : family==="AdvOTd3e08a55+e0" && key==="\ue0c8" ? "=" : undefined;
+        key==="\ue09d" ? "ft" : family==="AdvOTd3e08a55+e0" ? ({"\ue0c8":"=","\ue0d5":"—"})[key] : undefined;
       if(typeof expansion==="string")return {...glyph,c:expansion,u:expansion};
     }
     if (!font || !Object.hasOwn(font, key)) return glyph;
@@ -189,7 +277,24 @@ var PDFLayout = (() => {
     let out,at=0;
     for(let i=0;i+1<chars.length;i++){
       const a=chars[i],b=chars[i+1];
-      if((a.c!=="(" && a.c!=="€") || !a.rect || !b.rect || a.rotation || b.rotation ||
+      // Some Elsevier subsets draw a double bond at the closing-bracket
+      // slot. Require the one-em symbol between adjacent element letters
+      // on the same baseline. A closing bracket in a complex stays intact.
+      if(a.c==="]" && fontFamilyName(a.fontName)==="ESSTIXFive" && a.rect && !a.rotation &&
+         a.fontSize>0 && Math.abs((a.rect[2]-a.rect[0])/a.fontSize-1)<.025){
+        const prev=chars[i-1],em=a.fontSize;
+        if([prev,b].every(g=>g?.rect && !g.rotation && /^[BCNOSP]$/.test(g.c) &&
+           Math.abs(g.fontSize-em)<.08*em && Math.abs(g.rect[1]-a.rect[1])<.1*em) &&
+           Math.abs(prev.rect[2]-a.rect[0])<.09*em && Math.abs(a.rect[2]-b.rect[0])<.09*em &&
+           !prev.lineBreakAfter && !prev.paragraphBreakAfter && !a.lineBreakAfter && !a.paragraphBreakAfter){
+          out??=[];
+          for(let j=at;j<i;j++)out.push(chars[j]);
+          out.push({...a,c:"=",u:"="});
+          at=i+1;
+          continue;
+        }
+      }
+      if((a.c!=="(" && a.c!=="€" && !/^[Nn~]$/.test(a.c)) || !a.rect || !b.rect || a.rotation || b.rotation ||
          !(a.fontSize>0) || a.paragraphBreakAfter || a.lineBreakAfter)continue;
       const em=a.fontSize,[x,y,X,Y]=a.rect,[u,v,U,V]=b.rect;
       if(Math.abs(y-v)>.12*em || Math.abs(Y-V)>.12*em || Math.abs(b.fontSize-em)>.08*em)continue;
@@ -198,10 +303,14 @@ var PDFLayout = (() => {
          Math.abs((X-x)/em-1)<.04 && Math.abs((U-u)/em-1)<.04 && (X-u)>.15*em && (X-u)<.35*em)c="⇔";
       if(a.c==="€" && fontFamilyName(a.fontName)==="AdvP4C4E59" && /^[aeiouAEIOU]$/.test(b.c) &&
          Math.abs(x-u)<em*.06 && Math.abs(X-U)<em*.06)c=(b.c+"\u0308").normalize("NFC");
+      if((a.c==="~" && /^[nN]$/.test(b.c) || b.c==="~" && /^[nN]$/.test(a.c)) &&
+         fontFamilyName((a.c==="~"?a:b).fontName)==="AdvP4C4E59" &&
+         Math.abs(x-u)<em*.1 && Math.abs(X-U)<em*.1)c=((a.c==="~"?b:a).c+"\u0303").normalize("NFC");
       if(!c)continue;
       out??=[];
       for(let j=at;j<i;j++)out.push(chars[j]);
-      out.push({...b,c,u:c,rect:[Math.min(x,u),Math.min(y,v),Math.max(X,U),Math.max(Y,V)]});
+      out.push({...b,c,u:c,fontName:b.c==="~"?a.fontName:b.fontName,
+        rect:[Math.min(x,u),Math.min(y,v),Math.max(X,U),Math.max(Y,V)]});
       at=i+2;
       i++;
     }
@@ -226,6 +335,7 @@ var PDFLayout = (() => {
     if(base==="MTMI" && name==="/Omega1")return "Ω";
     if(base==="MTSY-ACS" && name==="/radical1")return "√";
     if(base==="AdvMacMthSyN" && name==="/C25")return "≈";
+    if(base==="AdvMacms" && name==="/C3")return "*";
     if(base==="AdvT377" && name==="/C223")return "©";
     // The symbol and italic faces of the same math family assign
     // different meanings to /C15, /equal and the letter p.
@@ -243,13 +353,18 @@ var PDFLayout = (() => {
     // increment from an explicitly identified glyph in this subset.
     if(base==="LucidaSansUnicode22" && name==="/2206")return "Δ";
     if(base==="AdvP4C4E74" && name==="/C29")return "≫";
+    if(base==="AdvP4C4E74" && name==="/C3")return "∗";
     if(base==="AdvP4C4E74" && name==="/C6")return "±";
     if(base==="AdvMT_MI"){
       const mathItalic={"/C18":"θ","/C21":"λ","/C22":"μ","/C25":"π","/quotedbl":"ε"};
       if(Object.hasOwn(mathItalic,name))return mathItalic[name];
     }
     if(base==="AdvMT_SY" && name==="/C1")return "·";
+    if(base==="AdvP4C4E74" && name==="/slash")return "∝";
+    if(base==="AdvPSMP1" && name==="/AE")return "·";
     if(base==="AdvPSMP1" && name==="/C213")return "’";
+    if(base==="AdvPSMP1" && name==="/C212")return "‘";
+    if(base==="AdvPSSym" && name==="/C210")return "®";
     if (mathTimeItalic(family) && Object.hasOwn(mathTimeNames,name)) return mathTimeNames[name];
     const uMatch = name.match(/^\/u([0-9A-Fa-f]{4,6})(?:\.\w+)?$/);
     const uniMatch = name.match(/^\/uni([0-9A-Fa-f]{4})(?:\.\w+)?$/);
@@ -332,12 +447,17 @@ var PDFLayout = (() => {
   // can decode that byte as whitespace. Keep the physical slot separately.
   function extensionShape(family,name) {
     const base=fontFamilyName(family);
+    if(/^(?:[A-Za-z]{6})?STIXMathExtensions(?:-Regular)?$/.test(base)){
+      if(name==="/uni2016.x")return "‖";
+      const side=/^\/paren(left|right)\.s[12]$/.exec(name);
+      if(side)return side[1]==="left"?"(":")";
+    }
     if(/^(?:AdvP4C4E46|AdvMT_EX)$/.test(base)){
       // In these extension subsets /space is the left half of a
       // delimiter pair, even when the reader trimmed the glyph.
       if(base==="AdvP4C4E46"){
         const large={"/space":"(","/exclam":")","/quotedbl":"[","/numbersign":"]",
-          "/C26":"{","/C27":"}","/period":"/","/X":"∑","/Z":"∫"};
+          "/C8":"{","/C9":"}","/C26":"{","/C27":"}","/period":"/","/X":"∑","/Z":"∫"};
         if(large[name])return large[name];
       }
       if(name==="/C12")return "|";
@@ -354,22 +474,190 @@ var PDFLayout = (() => {
     }
   }
 
+  // Type 1 Pi subsets can move operators into non-printing bytes. Read the
+  // named Difference and the declared advance together. The same byte can
+  // print a multiplication sign, a dot or something unrelated in other
+  // fonts. Leave visible codes, existing Unicode maps and unknown slots alone.
+  const universalMathControl = {
+    "/H11001":"+", "/H11002":"−", "/H11003":"×", "/H11011":"∼",
+    "/H11021":"<", "/H11022":">"
+  };
+  function universalControl(font,family,code,name) {
+    if (!Number.isInteger(code) || code<1 || code>31) return;
+    const base=fontFamilyName(family);
+    const dot=base==="Universal-NewswithCommPi" && name==="/H18528";
+    if (!dot && !(base==="Universal-GreekwithMathPi" && Object.hasOwn(universalMathControl,name))) return;
+    const key=PDFLib.PDFName.of;
+    if (String(font.get(key("Subtype")))!=="/Type1" || font.has(key("ToUnicode")) ||
+        !(font.lookup(key("Encoding")) instanceof PDFLib.PDFDict)) return;
+    const first=font.lookup(key("FirstChar"))?.asNumber?.(), widths=font.lookup(key("Widths"));
+    if (!Number.isInteger(first) || first<0 || code<first ||
+        !(widths instanceof PDFLib.PDFArray) || code-first>=widths.size()) return;
+    const width=widths.lookup(code-first)?.asNumber?.();
+    if (Math.abs(width-(dot?222:833))<=1) return dot ? "·" : universalMathControl[name];
+  }
+
+  // The TeX /C20 and /C21 slots are square brackets in some faces.
+  // Only AdvP4C4E74 registers them here. Its partial ToUnicode map may
+  // cover printable slots but leave the two inequalities unrepresented.
+  function advComparison(names,glyph) {
+    const code=glyph.originalCharCode;
+    if (!names?.has(code) || !Number.isInteger(code) || code<1 || code>31 ||
+        !/^[\x00-\x1f\ufffd]$/.test(glyph.unicode) || !(Math.abs(glyph.width-770)<=1)) return;
+    const name=names.get(code);
+    return name==="/C20" ? "≤" : name==="/C21" ? "≥" : undefined;
+  }
+
+  // Preserve the printed legend keys of a figure. The same MTSY slot
+  // can be labelled "circlecopyrt" although the legend shows an open
+  // circle. Do not reinterpret a copyright sign outside a verified series.
+  function legendKey(family,name) {
+    if(family==="msam10"){
+      if(name==="/diamondsolid")return ["♦",666];
+      if(name==="/squaresolid")return ["■",777];
+      if(name==="/square")return ["□",777];
+    }
+    if(family==="MathematicalPi-Six" && name==="/H17033")return ["●",833];
+    if(family==="MTSY" && name==="/circlecopyrt")return ["○",1000];
+  }
+
+  function preserveLegendKeys(lines,marks) {
+    if(!marks || marks.length<2 || marks.length>96)return;
+    const piece=(l,text,glyphBoxes,keys)=>({...l,text,glyphBoxes,
+      rect:glyphBoxes.map(g=>g.slice(1,5)).reduce(union),identifier:!!keys,
+      paragraphEnd:true,noExpand:true,equation:false,...(keys?{legendMarks:keys,preserveInk:true}:{})});
+    function dataRow(l,boxes,left) {
+      if(!boxes?.length || !l?.rect || !(l.size>0) || l.ocr || l.rotation || l.identifier)return;
+      const em=l.size;
+      const keys=marks.filter(m=>m.x>=left && m.r<=l.rect[2] && Math.abs(m.em-em)<em*.11 &&
+        m.y>=l.rect[1] && m.y<=l.rect[3]+em*.08).sort((a,b)=>a.x-b.x);
+      if(!keys.length || keys.length>12)return;
+      const keep=boxes.filter(([c,x])=>!keys.some(m=>Math.abs(x-m.x)<em*.06 && /^[♦○●■□©\u20dd\ufffd]$/u.test(c)));
+      const dashes=keep.filter(g=>/^[–−—-]$/.test(g[0]));
+      if(keys.length!==dashes.length || !keys.every((m,j)=>{
+        const k=keep.indexOf(dashes[j]);
+        return m.r>m.x && dashes[j][1]-m.r>=-em*.05 && dashes[j][1]-m.r<=em*.48 &&
+          (k===0 || keep[k-1][0]===";" && m.x>=keep[k-1][3]-em*.05);
+      }))return;
+      const text=keep.map(g=>g[0]).join("");
+      if(!/^(?:[–−—-]\d{1,5}(?:\.\d+)?(?:°[CF]|K)[;.])+$/.test(text))return;
+      const all=keep.concat(keys.map(m=>[m.c,m.x,m.y-em*.84,m.r,m.y+em*.26])).sort((a,b)=>a[1]-b[1]);
+      return piece(l,all.map(g=>g[0]).join(""),all,keys);
+    }
+    for(let i=0;i<lines.length;i++) {
+      const l=lines[i],boxes=l.glyphBoxes;
+      if(!boxes?.length || !/^Fig(?:ure)?\.?\s*S?\d+[a-z]?[.:\s]/i.test(l.text))continue;
+      const colon=boxes.map(g=>g[0]).lastIndexOf(":"),end=l.text.lastIndexOf(":");
+      if(colon<8 || end<8 || !/[a-z]{4}/i.test(l.text.slice(0,end)))continue;
+      const head=boxes.slice(0,colon+1);
+      if(head.map(g=>g[0]).join("")!==FulltextText.plain(l.text.slice(0,end+1)).replace(/\s/g,""))continue;
+      const first=dataRow(l,boxes.slice(colon+1),head.at(-1)[3]+l.size*.06);
+      if(!first)continue;
+      const rows=[first];
+      while(rows.length<4 && rows.at(-1).text.endsWith(";")) {
+        const next=lines[i+rows.length],tail=rows.at(-1);
+        if(!next?.rect || Math.abs(next.size-l.size)>l.size*.12 ||
+          Math.abs(next.rect[0]-l.rect[0])>l.size*1.6 ||
+          next.rect[1]<tail.rect[3]-l.size*.35 || next.rect[1]>tail.rect[3]+l.size)break;
+        const row=dataRow(next,next.glyphBoxes,l.rect[0]-l.size*.3);
+        if(!row)break;
+        rows.push(row);
+      }
+      const colors=new Set(rows.flatMap(row=>row.legendMarks.map(m=>m.c)));
+      if(colors.size<2 || !rows.at(-1).text.endsWith("."))continue;
+      lines.splice(i,rows.length,piece(l,l.text.slice(0,end+1),head),...rows);
+      i+=rows.length;
+    }
+  }
+
+  // C160 is only a private slot name. Accept the single dagger after
+  // checking a known full CFF program (incl. glyph 81), not its PDF code.
+  function knownDaggerFont(font) {
+    const key=PDFLib.PDFName.of;
+    if(String(font.get(key("Subtype")))!=="/Type1" || font.has(key("ToUnicode")))return false;
+    try{
+      const stream=font.lookup(key("FontDescriptor"))?.lookup(key("FontFile3"));
+      if(String(stream?.dict?.get(key("Subtype")))!=="/Type1C" ||
+          !(stream.getContentsSize()<=16384))return false;
+      const bytes=PDFLib.decodePDFRawStream(stream).getBytes(8100);
+      if(bytes.length!==8099)return false;
+      let hash=2166136261;
+      for(const b of bytes)hash=Math.imul(hash^b,16777619);
+      return (hash>>>0)===0x321d5b5e;
+    }catch{ return false; }
+  }
+
+  // A legacy font can omit both the raised marker after an acronym and
+  // its twin at the start of the corresponding note. Require both printed
+  // positions, the same word, the same font and a smaller note below it.
+  function pairedNoteMarks(chars,marks) {
+    if(!marks || marks.length<2 || marks.length>40)return;
+    const occurrences=[];
+    const upright=g=>g?.rect && !g.rotation && !g.diagonal && Number.isFinite(g.baseline) && g.fontSize>0;
+    for(let i=0;i<chars.length;i++) {
+      const a=chars[i];
+      if(!upright(a) || !/^[A-Z]$/.test(a.c))continue;
+      const unit=a.fontSize,same=h=>upright(h) && Math.abs(h.baseline-a.baseline)<unit*.08 &&
+        Math.abs(h.fontSize-unit)<unit*.1;
+      const close=(g,h)=>same(g) && same(h) && Math.abs(g.rect[2]-h.rect[0])<unit*.12;
+      const prev=chars[i-1];
+      if(close(prev,a) && /^\p{L}$/u.test(prev.c))continue;
+      let j=i;
+      while(j-i<12 && close(chars[j],chars[j+1]) && /^[A-Z]$/.test(chars[j+1].c))j++;
+      const z=chars[j],next=chars[j+1];
+      if(j===i || close(z,next) && /^[\p{L}\d]$/u.test(next.c))continue;
+      const word=chars.slice(i,j+1).map(g=>g.c).join("");
+      for(const m of marks){
+        if(m.em<unit*.55 || m.em>unit*.83 || m.y-a.baseline<unit*.2 || m.y-a.baseline>unit*.65)continue;
+        const head=Math.abs(m.r-a.rect[0])<=unit*.08 && !same(prev);
+        const tail=Math.abs(m.x-z.rect[2])<=unit*.08 && same(next) &&
+          /^[),;.]$/.test(next.c) && Math.abs(next.rect[0]-m.r)<=unit*.08;
+        if(head!==!!tail)occurrences.push({word,unit,m,head,pos:head?i:j+1});
+      }
+    }
+    const edits=[];
+    for(const word of new Set(occurrences.map(v=>v.word))){
+      const group=occurrences.filter(v=>v.word===word);
+      const head=group.find(v=>v.head),tail=group.find(v=>!v.head);
+      if(group.length!==2 || !head || !tail || head.unit>tail.unit*.92 ||
+          head.m.fontName!==tail.m.fontName || head.m.y+tail.unit>tail.m.y ||
+          group.some(v=>occurrences.filter(t=>t.m===v.m).length!==1))continue;
+      edits.push(head,tail);
+    }
+    for(const {m:{x,y,r,fontName,em},head,pos} of edits.sort((a,b)=>b.pos-a.pos)){
+      if(!head)chars[pos-1].spaceAfter=false;
+      chars.splice(pos,0,{c:"†",u:"†",fontName,fontSize:em,baseline:y,rotation:0,
+        rect:[x,y-em*.24,r,y+em*.74]});
+    }
+  }
+
   function fontGlyphCodes(document) {
     const maps = new Map();
     if (!document) return maps;
+    let noteFaces=0;
+    const name=PDFLib.PDFName.of;
     for (const [, font] of document.context.enumerateIndirectObjects()) {
+      if(font instanceof PDFLib.PDFDict && font.get(name("BaseFont"))===name("AdvPSMP1"))noteFaces++;
       const encoding=encodingOf(font);
       if(!encoding)continue;
       const {family,entries}=encoding;
-      const codes = new Map(), shapes = new Map();
+      const codes = new Map(), shapes = new Map(), bars=new Map(), comparisons=new Map(), legends=new Map();
+      let dagger;
       for (const [code,name] of entries) {
+        if(name==="/C160" && family==="AdvPSMP1" && code>0 && code<32 &&
+            knownDaggerFont(font))dagger=code;
+        const mark=legendKey(fontFamilyName(family),name);
+        if(mark)legends.set(code,mark);
+        if((name==="/C20" || name==="/C21") && fontFamilyName(family)==="AdvP4C4E74")comparisons.set(code,name);
+        if((name==="/C22" || name==="/C23") && fontFamilyName(family)==="AdvP4C4E59")bars.set(code,name);
         const shape=extensionShape(family,name);
         if(shape)shapes.set(code,shape);
-        const decoded=decodeGlyphName(name,family);
+        const decoded=decodeGlyphName(name,family) ?? universalControl(font,family,code,name);
         if(decoded)codes.set(code,decoded);
       }
-      if (codes.size || shapes.size) maps.set(family, {codes,shapes});
+      if (codes.size || shapes.size || bars.size || comparisons.size || legends.size || dagger) maps.set(family, {codes,shapes,bars,comparisons,legends,dagger});
     }
+    if(noteFaces>1 && maps.has("AdvPSMP1"))delete maps.get("AdvPSMP1").dagger;
     return maps;
   }
 
@@ -389,14 +677,15 @@ var PDFLayout = (() => {
     if(!enc)return;
     const family=fontFamilyName(enc.family);
     if(!Object.hasOwn(piNames,family) && !/^(?:AdvP4C4E74|AdvP4C4E46|AdvPSSym|AdvPS_SSYB|AdvPSMP1)$/.test(family) &&
-        !(perGlyph && /^(?:AdvMacms|AdvMacMthSyN|AdvT377|AdvTTR)$/.test(family)))return;
-    const extra=family==="AdvP4C4E46"?{"/C18":"(","/C19":")","/C0":"(","/C1":")"}:
+        !(perGlyph && /^(?:AdvMacms|AdvMacMthSyN|AdvT377|AdvTTR|AdvP4C4E59)$/.test(family)))return;
+    const extra=family==="AdvP4C4E46"?{"/C18":"(","/C19":")","/C0":"(","/C1":")",
+      "/C8":"{","/C9":"}","/C26":"{","/C27":"}"}:
       family==="AdvP4C4E74"?{"/zero":"′","/one":"∞","/j":"|"}:
       family==="AdvPSSym"?{"/fi":"→","/cent":"′"}:
-      family==="AdvMacms"?{"/C3":"*"}:family==="AdvTTR"?{"/C252":"ü"}:{};
+      family==="AdvTTR"?{"/C252":"ü","/C23":"©"}:family==="AdvP4C4E59"?{"/C19":"\u0301"}:{};
     const result=new Map();
     for(const [code,name] of enc.entries){
-      const ch=extra[name] || decodeGlyphName(name,family);
+      const ch=extra[name] || decodeGlyphName(name,family) || universalControl(font,family,code,name);
       if(code<0 || code>255 || !Number.isInteger(code))return;
       // For single slots the native writer additionally checks the
       // complete retained row. A whole-font CMap must remain complete.
@@ -693,20 +982,26 @@ var PDFLayout = (() => {
   ]);
   function outlineChar(path, bounds) {
     const sig = outlines.get(path?.length);
-    return sig && matchesOutline(path, bounds, sig) ? sig[0] : undefined;
+    return sig && matchesOutline(path, bounds, sig) ? sig[0] :
+      globalThis.FulltextMathArt?.outline?.(path,bounds);
   }
   // These pointed brackets and the tilde accent are only meaningful
   // with a matching base in a table. Keep them out of ordinary prose.
   const tablePaths=[
     ["⟨",.306,[20,20,16,20,0,10,0,10,16,0,20,0,5,10,20,20]],
     ["⟩",.282,[15,10,0,0,4,0,20,10,20,10,4,20,0,20,15,10]],
-    ["\u0303",2.544,[19,20,15,11,11,16,6,19,1,0,7,7,11,3,20,20]]
+    ["\u0303",2.544,[19,20,15,11,11,16,6,19,1,0,7,7,11,3,20,20]],
+    ["Δ",.91,[20,0,20,1,10,20,0,1,20,0,16,2,9,16,10,16]],
+    ["−",10.09,[20,0,20,0,20,20,20,20,0,20,0,0,0,0,20,0]],
+    ["−",9.63,[20,0,20,0,20,20,20,20,0,20,0,0,0,0,20,0]]
   ];
   function tablePath(path,bounds){
-    if(path?.length===25 || path?.length===94)
-      return tablePaths.find(sig=>matchesOutline(path,bounds,sig))?.[0];
+    if(path?.length===16 || path?.length===25 || path?.length===38 || path?.length===94){
+      const mark=tablePaths.find(sig=>matchesOutline(path,bounds,sig));
+      if(mark)return mark[0];
+    }
     const c=outlineChar(path,bounds);
-    return c && /^\p{Script=Greek}$/u.test(c) ? c : undefined;
+    return c && /^(?:\p{Script=Greek}|−)$/u.test(c) ? c : undefined;
   }
   function matchesOutline(path, bounds, sig) {
     if (bounds?.length !== 4) return false;
@@ -728,6 +1023,12 @@ var PDFLayout = (() => {
   // These signatures are only evidence inside a tightly clipped display
   // equation. Do not introduce primes or minus signs into running prose.
   const displayOutlines = new Map([
+    [38, [["Δ",.91,[20,0,20,1,10,20,0,1,20,0,16,2,9,16,10,16]]]],
+    [57, [["r",.53,[20,19,13,20,6,20,0,20,6,0,6,10,13,17,18,16]]]],
+    [123, [["τ",.86,[8,5,14,0,18,3,11,8,20,19,9,20,2,16,9,17]]]],
+    [188, [["τ",.95,[5,3,14,4,9,5,9,9,17,17,20,20,0,15,5,17]]]],
+    [283, [["∞",1.76,[20,10,12,17,8,19,0,10,10,7,19,2,12,9,5,4]]]],
+    [353, [["ω",1.20,[10,6,10,15,7,5,8,20,2,1,9,4,19,18,18,15]]]],
     [16, [
       ["−",10.09,[20,0,20,0,20,20,20,20,0,20,0,0,0,0,20,0]],
       ["−",9.63,[20,0,20,0,20,20,20,20,0,20,0,0,0,0,20,0]]]],
@@ -813,13 +1114,40 @@ var PDFLayout = (() => {
     }
     // The two sides of the vinculum, the descending hook and the rising
     // stroke are one filled polygon. Its width varies with the radicand.
-    if((path.length===33 || path.length===34 && path[33]===4) && path[0]===0 && h>4 && w>h*.65 &&
+    if((path.length===33 || path.length===34 && path[33]===4) && path[0]===0 && h>4 && w>h*.55 &&
         path[11]===path[14] && path[13]===path[16] && path[17]===path[20] &&
         path[1]<path[4] && path[4]<path[7] && path[7]<path[10] && path[10]<path[13] &&
         path[8]<path[2] && path[2]<path[5] && path[5]<path[11] && path[23]<path[8] &&
         path[11]>path[17] && path[11]-path[17]<(bounds[3]-bounds[1])*.12) return "sqrt";
     return outlineChar(path,bounds) ||
       displayOutlines.get(path.length)?.find(s=>matchesOutline(path,bounds,s))?.[0] || "?";
+  }
+
+  // Some typesetters draw the division slash between f(A) and f(B)
+  // as a thin filled quadrilateral. Its absence in the text layer does
+  // not authorize inferring an operator from the gap alone.
+  function quotientSlash(path, bounds) {
+    if(!(path?.length===12 || path?.length===13 && path[12]===4) ||
+       path[0]!==0 || path[3]!==1 || path[6]!==1 || path[9]!==1 ||
+       path[2]!==path[5] || path[8]!==path[11] || path[2]<=path[8])return false;
+    const h=path[2]-path[8], nib=path[4]-path[1], run=path[1]-path[10];
+    return nib>.032*h && nib<.085*h && run>.38*h && run<.56*h &&
+      Math.abs(path[7]-path[10]-nib)<.003*h &&
+      [path[10],path[8],path[4],path[2]].every((x,i)=>Math.abs(bounds?.[i]-x)<.003*h);
+  }
+  function quotientSlot(row,index,em){
+    const mark=row[index],left=row[index-1],right=row[index+1];
+    if(!left || !right || mark.fontSize!==em)return false;
+    const [x,y,r,t]=mark.rect;
+    if(t-y<.76*em || t-y>.94*em || r-x<.36*em || r-x>.63*em ||
+       x-left.rect[2]<0 || x-left.rect[2]>.21*em || right.rect[0]-r<0 || right.rect[0]-r>.21*em)return false;
+    const before=row.slice(Math.max(0,index-7),index).map(g=>g.c).join("");
+    const after=row.slice(index+1,index+8).map(g=>g.c).join("");
+    const a=before.match(/([A-Za-zα-ωΑ-Ω])\([A-Za-zα-ωΑ-Ω]{1,4}\)$/u), b=after.match(/^([A-Za-zα-ωΑ-Ω])\([A-Za-zα-ωΑ-Ω]{1,4}\)/u);
+    return !!a && !!b && a[1]===b[1] &&
+      row.slice(index-a[0].length,index+1+b[0].length).every((g,k,seq)=>
+        Math.abs(g.fontSize-em)<.1*em && Math.abs(g.baseline-mark.baseline)<.09*em &&
+        (!k || g.rect[0]-seq[k-1].rect[2]<.22*em));
   }
 
   // Subscripts may be emitted at the very end of a run, e.g. H K/μ,
@@ -873,9 +1201,9 @@ var PDFLayout = (() => {
       const tail=row.at(-1);
       const all=row.concat(extra).sort((a,b)=>a.rect[0]-b.rect[0]);
       if (all.some((g,i)=>i && g.rect[0]-all[i-1].rect[2]>em*1.65)) continue;
-      const valid = all.filter((g,i)=>!extra.includes(g) || g.c!=="−" ||
+      const valid = all.filter((g,i)=>!extra.includes(g) || (g.c==="/" ? quotientSlot(all,i,em) : g.c!=="−" ||
         (/\d$/.test(all[i-1]?.c||"") && /^\d/.test(all[i+1]?.c||"") &&
-         extra.some(s=>s.c!=="−")));
+         extra.some(s=>s.c!=="−" && s.c!=="/"))));
       if (valid.length===row.length) continue;
       const merged = valid.map((g,i)=>{
         const following=valid[i+1], last=!following;
@@ -911,6 +1239,87 @@ var PDFLayout = (() => {
     return true;
   }
 
+  // A corresponding-author symbol can have no text-layer item at all.
+  // Its origin is above the name baseline. Require an explicit asterisk
+  // engraving and an exact slot between a letter and a byline separator.
+  function bylineStar(chars,visibility,after,{start,end,fontName,operator,em}) {
+    if(operator!=="*" || fontFamilyName(fontName)!=="AdvMacms" ||
+        !(em>=4 && em<=26 && end[0]-start[0]>.18*em && end[0]-start[0]<.9*em))return false;
+    for(let i=0;i<chars.length-1;i++){
+      const a=chars[i];
+      if(!a.rect || a.rotation || a.diagonal || visibility.get(i)===false ||
+         !/^\p{L}$/u.test(a.c) || !Number.isFinite(a.baseline) ||
+         Math.abs(a.rect[2]-start[0])>.12*em || after.has(i) ||
+         start[1]-a.baseline<.20*em || start[1]-a.baseline>.72*em)continue;
+      let j=i+1;
+      while(j<i+4 && j<chars.length && /^\s+$/.test(chars[j].c))j++;
+      const b=chars[j];
+      if(!b?.rect || b.rotation || b.diagonal || visibility.get(j)===false ||
+          !/^[,;]$/.test(b.c) || !Number.isFinite(b.baseline) ||
+          Math.abs(b.rect[0]-end[0])>.12*em || Math.abs(b.baseline-a.baseline)>em*.10)continue;
+      after.set(i,{c:"*",u:"*",fontName,fontSize:Math.min(em*.72,a.fontSize*.78),
+        rotation:0,baseline:start[1],rect:[start[0],start[1]-.14*em,end[0],start[1]+.58*em]});
+      return true;
+    }
+    return false;
+  }
+
+  // TeX prints bars and rings as separate marks. Use the decoded slot
+  // and horizontal advance as well as the position. A crystallographic
+  // bar sits above a digit, but an italic mean-value bar may be painted
+  // on the same baseline as its letter. Ambiguous matches stay untouched.
+  function digitBars(chars,marks,transform) {
+    if(!marks.length || marks.length>32)return;
+    const bases=chars.filter(g=>!g.diagonal && !g.rotation && /^[0-9A-Za-z]$/.test(g.c) &&
+      g.rect && g.fontSize>0 && Number.isFinite(g.baseline));
+    const used=new Map();
+    for(const [x,y,r,em,slot,scale=1,code]of marks){
+      const ring=slot==="/C23";
+      // Horizontal text scaling belongs to the slot's advance only.
+      if(!(em>=3 && em<=30 && scale>=.82 && scale<=1.18 &&
+          Math.abs((r-x)/(em*scale)-(ring ? .75 : .5))<.015))continue;
+      const hits=bases.filter(g=>{
+        const [left,base]=point(transform,g.rect[0],g.baseline);
+        const width=(g.rect[2]-g.rect[0])/em;
+        if(Math.abs(g.fontSize/em-1)>=.18)return false;
+        if(ring)return g.c==="A" && width>.56 && width<.81 &&
+          Math.abs(left+.5*width*em-(x+r)/2)<.08*em && base-y>.20*em && base-y<.42*em;
+        // The stroked h is printed as two superimposed half-em slots.
+        // A genuine overbar above an italic h has a different baseline.
+        if(slot==="/C22" && code===2 && g.c==="h" && fontFamilyName(g.fontName)==="AdvTimes-i")
+          return Math.abs(width/scale-.5)<.004 && Math.abs((r-x)/(em*scale)-.5)<.004 &&
+            Math.abs(g.fontSize/em-1)<.015 && Math.abs(left-x)<.06*em && Math.abs(base-y)<.01*em;
+        if(slot==="/C22" && /^[a-zA-Z]$/.test(g.c) && /^(?:AdvSPSMI|AdvPSSPSMI|AdvP4C4E51)$/.test(fontFamilyName(g.fontName)))
+          return Math.abs(left+.5*width*em-(x+r)/2)<.08*em && width>.26 && width<.69 &&
+            Math.abs(base-y)<.08*em;
+        return /^\d$/.test(g.c) && Math.abs(left-x)<.14*em && width>.38 && width<.65 &&
+          base-y>.12*em && base-y<.42*em;
+      });
+      if(hits.length===1)used.set(hits[0],used.has(hits[0])?null:[x,y,r,em,slot]);
+    }
+    for(const [g,mark]of used)if(mark){
+      if(mark[4]==="/C23")g.c=g.u="Å";
+      else {
+        g.c=g.u=g.c==="h" && fontFamilyName(g.fontName)==="AdvTimes-i"?"ℏ":g.c+"\u0305";
+        g.detachedBar=mark.slice(0,4);
+      }
+    }
+  }
+  // Process-black CMYK strokes can be converted to dark grey. A horizontal
+  // line in a twice-flipped form then misses both the normal page path and
+  // the pure-black radical collector. Record only one fully visible stroke.
+  function flippedRule(path,m,clip,state){
+    if(path?.length!==6 || path[0]!==0 || path[3]!==1 || !m ||
+       !(m[0]>0 && m[3]>0 && Math.abs(m[1])+Math.abs(m[2])<.0001) ||
+       !/^#[\da-f]{6}$/i.test(state.strokeColor) || state.strokeColor==="#000000" ||
+       !(state.strokeAlpha>=.99))return;
+    const rgb=state.strokeColor.slice(1).match(/../g).map(s=>parseInt(s,16));
+    if(Math.max(...rgb)>65 || Math.max(...rgb)-Math.min(...rgb)>14)return;
+    const x=m[4]+path[1]*m[0],y=m[5]+path[2]*m[3],r=m[4]+path[4]*m[0],b=m[5]+path[5]*m[3];
+    const w=state.lineWidth*m[3];
+    if(w>=.05 && w<=1.4 && r-x>=1.6 && r-x<=260 && r-x>6*w && Math.abs(b-y)<.05 &&
+       x>=clip[0]-.05 && r<=clip[2]+.05 && y>=clip[1] && y<=clip[3])return [x,(y+b)/2,r,w];
+  }
   async function visibleChars(page, win, viewport, chars, operatorCodes, type3) {
     const OPS = win.pdfjsLib.OPS;
     const inspection = Cu.waiveXrays(await page.getOperatorList());
@@ -948,7 +1357,7 @@ var PDFLayout = (() => {
       if (!byUnicode.has(uNorm)) byUnicode.set(uNorm, []);
       byUnicode.get(uNorm).push({ index, origin: pt });
     }
-    const visibility = new Map(), decoded = new Map(), recovered = [], rules=[], shapes=[];
+    const visibility = new Map(), decoded = new Map(), recovered = [], rules=[], shapes=[], bars=[], brackets=[], notes=[];
     const mathInk={frames:[],marks:[],roofs:[],print:[],bitmaps,faces:[],rules:[],outlines:{}};
     let outlineBytes=0;
     const faceIDs=new Map();
@@ -989,6 +1398,23 @@ var PDFLayout = (() => {
       }
       // A form's clipping rectangle is often more accurate than an OCR
       // box. Keep small geometric records only, never page drawing programs.
+      // A second vertical flip in an embedded equation turns the local
+      // y-axis down. Such editors group several independent pen strokes
+      // (including the previous fraction bar) into one drawing operation.
+      if(op===OPS.constructPath && args?.[0]===OPS.stroke && ctm[3]>0 &&
+          graphics.contentVisible && !mathInk.overflow && mathInk.rules.length<1024){
+        const rule=flippedRule(args[1]?.[0],ctm,clip,graphics.current);
+        if(rule && !graphics.ctx.getLineDash().length)mathInk.rules.push(rule);
+      }
+      if(op===OPS.constructPath && args?.[0]===OPS.stroke && ctm[0]>0 && ctm[3]>0 &&
+          Math.abs(ctm[1])+Math.abs(ctm[2])<.0001 && graphics.contentVisible &&
+          !mathInk.penOverflow && typeof FulltextMathArt!=="undefined" &&
+          graphics.current.strokeColor==="#000000" && graphics.current.strokeAlpha>=.99){
+        const path=args[1]?.[0];
+        if(path?.length && path.length<=96 && !(path.length%6) && !graphics.ctx.getLineDash().length){
+          FulltextMathArt.collect(mathInk,path,ctm,clip,graphics.current.lineWidth,graphics.ctx.lineCap);
+        }
+      }
       if(op===OPS.constructPath && args[2]?.length===4 && graphics.contentVisible && args[1]?.[0] &&
           ctm[0]>0 && ctm[3]<0 && Math.abs(ctm[1])+Math.abs(ctm[2])<.02 && !mathInk.overflow) {
         const path=args[1][0], rect=displayRect(args[2],ctm);
@@ -999,10 +1425,10 @@ var PDFLayout = (() => {
             w>=1.6 && w<viewport.width*.64 && h<.075 && rect[0]>=clip[0]-.2 && rect[2]<=clip[2]+.2 &&
             rect[1]>=clip[1]-.2 && rect[3]<=clip[3]+.2){
           const thickness=Math.abs((graphics.current.lineWidth||.4)*ctm[3]);
-          if(mathInk.rules.length<1024 && thickness>0 && thickness<=1.4)
+          if (mathInk.rules.length<1024 && thickness>0 && thickness<=1.4)
             mathInk.rules.push([rect[0],(rect[1]+rect[3])/2,rect[2],thickness]);
         }
-        if(w>0 && h>0 && h<=72 && w<viewport.width*.96 && rect[0]>=clip[0]-.8 && rect[2]<=clip[2]+.8 &&
+        if(w>0 && h>0 && h<=(args[0]===OPS.endPath ? 104:72) && w<viewport.width*.96 && rect[0]>=clip[0]-.8 && rect[2]<=clip[2]+.8 &&
             rect[1]>=clip[1]-.8 && rect[3]<=clip[3]+.8) {
           if(args[0]===OPS.endPath && path.length===13 && w>=16 && h>=5) mathInk.frames.push(rect);
           else if(args[0]===OPS.fill || args[0]===OPS.eoFill || args[0]===OPS.stroke) {
@@ -1016,6 +1442,9 @@ var PDFLayout = (() => {
             }
             if(args[0]!==OPS.stroke && w<16 && h<16 && outlineBytes<512000 &&
                graphics.current.fillAlpha>=.99 && graphics.current.fillColor==="#000000"){
+              if(shapes.length<180 && pageFromDisplay && quotientSlash(path,args[2]) &&
+                 rect[0]>=clip[0] && rect[1]>=clip[1] && rect[2]<=clip[2] && rect[3]<=clip[3])
+                shapes.push({c:"/",rect:displayRect(rect,pageFromDisplay)});
               const c=tablePath(path,args[2]);
               if(c && (mathInk.tableGlyphs?.length||0)<120){
                 (mathInk.tableGlyphs??=[]).push({c,x:rect[0],t:rect[1],r:rect[2],b:rect[3],
@@ -1025,7 +1454,10 @@ var PDFLayout = (() => {
             }
             // Keep bounded, numeric contours only. Never include source
             // content streams, browser objects or arbitrary PDF operators.
-            if(kind!=="?" && kind!=="frac" && path.length<=420 && outlineBytes<512000 &&
+            const glyphPath=kind==="?" && (args[0]===OPS.fill || args[0]===OPS.eoFill) &&
+              w<=16 && h<=16 && path.length<=512;
+            if((glyphPath || kind!=="?" && kind!=="frac" && path.length<=420) &&
+                outlineBytes+path.length*8<=512000 &&
                 graphics.current.fillAlpha>=.99 && /^#0{6}$/.test(graphics.current.fillColor)) {
               mathInk.outlines[mathInk.marks.length]=[Array.from(path),ctm.slice(),args[0]===OPS.eoFill];
               outlineBytes+=path.length*8;
@@ -1036,7 +1468,8 @@ var PDFLayout = (() => {
         }
       }
       if (op===OPS.constructPath && (args?.[0]===OPS.fill || args?.[0]===OPS.eoFill) &&
-          shapes.length<180 && graphics.contentVisible && outlines.has(args[1]?.[0]?.length)) {
+          shapes.length<180 && graphics.contentVisible &&
+          (outlines.has(args[1]?.[0]?.length) || globalThis.FulltextMathArt?.known?.(args[1]?.[0]?.length))) {
         const m=multiply(pageFromDisplay,ctm);
         if (m[0]>0 && m[3]>0 && Math.abs(m[1])+Math.abs(m[2])<.02 && args[2]?.length===4) {
           const rect=displayRect(args[2],m), visible=displayRect(args[2],ctm);
@@ -1055,7 +1488,7 @@ var PDFLayout = (() => {
           const m=multiply(pageFromDisplay,ctm);
           const a=point(m,coords[1],coords[2]),b=point(m,coords[4],coords[5]);
           const span=Math.abs(b[0]-a[0]);
-          if (Math.abs(a[1]-b[1])<.08 && span>2 && span<130)
+          if (Math.abs(a[1]-b[1])<.08 && span>1.2 && span<130)
             rules.push([Math.min(a[0],b[0]),a[1],Math.max(a[0],b[0])]);
         }
       }
@@ -1124,16 +1557,18 @@ var PDFLayout = (() => {
           // For this math italic family the glyph named "equal" draws a
           // slash. Use the subset's meaning before generic glyph names.
           const mapped = family === "AdvP4C4E51" && glyph.unicode === "=" ? "/" :
-            (family === "AdvPSSym" && (glyph.unicode === "ﬁ" || glyph.originalCharCode === 174) ? "→" : undefined);
+            (family === "AdvPSSym" && (glyph.unicode === "ﬁ" || glyph.originalCharCode === 174) ? "→" :
+             publisherMark(family,glyph.originalCharCode,glyph.width*state.fontMatrix[0],glyph.unicode));
           // Some AdvMT_SY subsets omit slot 14 from Differences. Its
           // half-em control glyph is a degree, not a printable digit.
           const degreeSlot=family==="AdvMT_SY" && glyph.originalCharCode===14 &&
             Math.abs(glyph.width-500)<2 && /^[\x0e\ufffd]?$/.test(glyph.unicode);
           const operator = bitmapCode ?? mapped ?? codes?.get(glyph.originalCharCode) ??
+            advComparison(subset?.comparisons,glyph) ??
             (degreeSlot ? "°" : undefined) ??
             (((family === "AdvMacMthSyN" || family === "AdvP4C4E74") && glyph.originalCharCode === 2 && glyph.unicode === "\x02") ||
              texMinus(font.name,glyph.originalCharCode) ? "−" : undefined);
-          const uNorm = glyph.unicode.normalize("NFKC");
+          const uNorm = recoverTruncatedMathCode(family, glyph.unicode).normalize("NFKC");
           // The origin of a vertical delimiter may lie just outside
           // the form, while its entire central stem is inside the clip.
           // In the CM extension encoding the form-feed slot prints a
@@ -1145,9 +1580,18 @@ var PDFLayout = (() => {
           // A form can clip a fraction of the side bearing of the first
           // italic variable or delimiter. Replay only the visible slice.
           const inset=bounds[0]-origin[0];
-          const clippedStart=inset>.5 && inset<=1 && inset<.34*matrix[0]*glyphWidth*state.textHScale &&
-            /^[A-Za-z(]$/.test(glyph.unicode) && bounds.every(Number.isFinite);
-          if(!isInvisible && (glyph.unicode.trim() || barPiece || shape) && !mathInk.overflow &&
+          const clippedStart=inset>.5 && (shape==="‖" || inset<=1 && /^[A-Za-z(]$/.test(glyph.unicode)) &&
+            inset<.34*matrix[0]*glyphWidth*state.textHScale && bounds.every(Number.isFinite);
+          // In MathTime the named /CR glyph prints gamma. PDF.js may
+          // still return an actual carriage return in the Unicode field.
+          // Apply only a confirmed subset mapping, never a generic CR.
+          const mappedLetter=(mathTimeItalic(family) || family==="MathematicalPi-One") &&
+            /^[Α-Ωα-ω]$/.test(operator || "");
+          // A verified private-font dagger can arrive from the reader as
+          // NBSP. Keep it for the paired-position test, never as plain text.
+          const noteSlot=subset?.dagger && glyph.originalCharCode===subset.dagger &&
+            Math.abs(glyph.width-500)<=1 && /^[\x00-\x1f\u00a0\ufffd]$/.test(glyph.unicode);
+          if(!isInvisible && (glyph.unicode.trim() || barPiece || shape || mappedLetter || noteSlot) && !mathInk.overflow &&
               (inset<=.5 || visibleBar || clippedStart) && origin[0]<bounds[2] &&
               origin[1]>=bounds[1] && origin[1]<bounds[3]+.5) {
             const end=point(matrix,textX+glyphWidth*state.textHScale*state.fontDirection,textY);
@@ -1155,7 +1599,8 @@ var PDFLayout = (() => {
             if(end[0]>origin[0] && Math.abs(end[1]-origin[1])<.1 && em>=2 && em<=36) {
               // An extension-font parenthesis may actually be part of
               // a brace. Leave its interpretation to the native renderer.
-              const c=isMathExtFont(family)?"?":operator || legacyGlyph({c:glyph.unicode,fontName:family}).c;
+              const c=shape==="‖"?"‖":isMathExtFont(family) || shape && /STIXMathExtensions/.test(family)?"?":
+                operator || legacyGlyph({c:glyph.unicode,fontName:family}).c;
               if(mathInk.print.length<12000) {
                 // Preserve the subset ID and original encoded slot. Do
                 // not retain font objects or the reader in a page plan.
@@ -1168,6 +1613,21 @@ var PDFLayout = (() => {
                   Math.abs(matrix[1])<.01 && matrix[0]>0 && matrix[3]<0 &&
                   Math.abs(matrix[2])<=-.36*matrix[3];
                 const wide=matrix[0]*state.textHScale/-matrix[3];
+                if(slot && pageFromDisplay && family==="AdvP4C4E46" && (shape==="[" || shape==="]") &&
+                    Math.abs(glyph.width-406)<=1 && brackets.length<96){
+                  const [x,y]=point(pageFromDisplay,...origin),[r,v]=point(pageFromDisplay,...end);
+                  if(r>x && Math.abs(v-y)<.1)brackets.push({x,y,r,c:shape,fontName:font.name,em:em*Math.abs(pageFromDisplay[3])});
+                }
+                if(slot && pageFromDisplay && noteSlot && notes.length<41){
+                  const [x,y]=point(pageFromDisplay,...origin),[r,v]=point(pageFromDisplay,...end);
+                  if(r>x && Math.abs(v-y)<.1)notes.push({x,y,r,fontName:font.name,em:em*Math.abs(pageFromDisplay[3])});
+                }
+                const legend=slot && subset?.legends?.get(glyph.originalCharCode);
+                if(legend && Math.abs(glyph.width-legend[1])<=1 && (mathInk.legendMarks?.length||0)<97)
+                  (mathInk.legendMarks??=[]).push({x:origin[0],y:origin[1],r:end[0],em,c:legend[0],
+                    fontName:font.name,code:glyph.originalCharCode});
+                if(slot && subset?.bars?.has(glyph.originalCharCode) && bars.length<33)
+                  bars.push([origin[0],origin[1],end[0],em,subset.bars.get(glyph.originalCharCode),wide,glyph.originalCharCode]);
                 const record=[c,origin[0],origin[1],end[0],em,faceIDs.get(font.name),
                   glyph.originalCharCode,slot?wide:0,shape || (glyph.unicode===c?"":glyph.unicode),
                   state.fillColor==="#000000"?"":String(state.fillColor)];
@@ -1229,11 +1689,16 @@ var PDFLayout = (() => {
       const piRuns = recovered.some(g=>Object.hasOwn(piNames,fontFamilyName(g.fontName)) &&
         !/^[αγμ]$/u.test(g.operator));
       for (const { start, end, fontName, operator, bitmapCode,em } of recovered) {
-        if (piRuns && Object.hasOwn(piNames,fontFamilyName(fontName)) ||
+        // A literal closing bracket can end a line, or be followed by a
+        // word space. Recover its printed slot using the left digit as an
+        // anchor. insertPrintedRuns also rejects overlapping visible ink.
+        if (operator==="]" && /^(?:AdvP4C4E74|AdvMacMthSyN|AdvMT_SY)$/.test(fontFamilyName(fontName)) ||
+            piRuns && Object.hasOwn(piNames,fontFamilyName(fontName)) ||
             operator==="ff" && /^AdvTimes(?:-[ib])?$/.test(fontFamilyName(fontName))) {
           missingRuns.push({start,end,fontName,operator,em});
           continue;
         }
+        if(operator==="*" && bylineStar(chars,visibility,postInsertions,{start,end,fontName,operator,em}))continue;
         if(operator==="°" && FulltextReading.degreeUnit(chars,visibility,insertions,{start,end,fontName,em},postInsertions))continue;
         if(FulltextReading.attachCharge(chars,visibility,postInsertions,{start,end,fontName,operator,em}))continue;
         if(!bitmapCode && FulltextReading.primeOperator(chars,visibility,postInsertions,
@@ -1256,7 +1721,8 @@ var PDFLayout = (() => {
           if(next>=0 || operator!=="−")continue;
         }
         if (/^\p{Script=Greek}$/u.test(operator) && em>1 && em<=120) {
-          insertGreek(chars,visibility,insertions,postInsertions,{start,end,fontName,operator,em});
+          insertGreek(chars,visibility,insertions,postInsertions,{start,end,fontName,operator,em},
+            (g,i)=>decoded.get(i) || legacyGlyph(g).c);
           continue;
         }
         // Some TeX archives give the control-code minus a 0.25-em advance
@@ -1310,13 +1776,42 @@ var PDFLayout = (() => {
           }
         }
       }
+      // The reader can use the wrong subset for a whole run, so pair
+      // original glyphs before inserting any missing operators. Keep their
+      // original extraction offsets intact for annotation mapping.
+      const aligned=new Map();
+      if(pageFromDisplay && viewport.transform[0]>0 && viewport.transform[3]<0 &&
+          Math.abs(viewport.transform[1])+Math.abs(viewport.transform[2])<.0001 &&
+          mathInk.faces.length>1){
+        const records=[];
+        for(const [i,g]of chars.entries()){
+          if(g.rotation || g.diagonal || !g.rect || !Number.isFinite(g.baseline) || !g.fontName ||
+              visibility.get(i)===false)continue;
+          const [x,y]=point(viewport.transform,g.rect[0],g.baseline);
+          const [r]=point(viewport.transform,g.rect[2],g.baseline);
+          records.push({x,y,r,em:g.fontSize*viewport.transform[0],c:g.c,name:fontFamilyName(g.fontName),i});
+        }
+        for(const [{i},v]of FulltextReading.printedRuns(records,mathInk)){
+          if(decoded.has(i) && decoded.get(i)!==v[0])continue;
+          const [x]=point(pageFromDisplay,v[1],v[2]),[r]=point(pageFromDisplay,v[3],v[2]);
+          aligned.set(i,{x,r,c:v[0],fontName:mathInk.faces[v[5]]});
+        }
+      }
       // Preserve unmatched characters, including unusual fonts and OCR text.
       const out = chars.flatMap((glyph, index) => {
         if (visibility.get(index) === false) return [];
-        const operator = decoded.get(index);
+        const slot = decoded.get(index);
+        // ToUnicode may faithfully repeat the private slot. Apply the
+        // font-specific mapping in that case as on the non-canvas path.
+        const operator = slot && !(slot===glyph.c && /^[\ue000-\uf8ff]$/u.test(slot)) ? slot : null;
         const normalized = operator
           ? { ...glyph, c: operator, u: operator, mathExt: isMathExtFont(glyph.fontName), mathFont: isMathFont(glyph.fontName) }
           : { ...legacyGlyph(glyph), mathExt: isMathExtFont(glyph.fontName), mathFont: isMathFont(glyph.fontName) };
+        if(aligned.has(index)){
+          const {x,r,c,fontName}=aligned.get(index);
+          Object.assign(normalized,{c,u:c,fontName,verifiedPrint:true,
+            rect:[x,glyph.rect[1],r,glyph.rect[3]],mathFont:isMathFont(fontName)});
+        }
         const res = [];
         if (insertions.has(index)) res.push(insertions.get(index));
         res.push(normalized);
@@ -1324,6 +1819,7 @@ var PDFLayout = (() => {
         return res;
       });
       if (missingRuns.length) insertPrintedRuns(out,missingRuns);
+      if(bars.length)digitBars(out,bars,viewport.transform);
       if (type3.size) {
         for (const [i, g] of out.entries()) {
           if (g.fontName !== "Type3") continue;
@@ -1337,7 +1833,24 @@ var PDFLayout = (() => {
               Math.abs(after.baseline - g.baseline) < base * 0.7) g.paragraphBreakAfter = g.lineBreakAfter = false;
         }
       }
-      return { chars: inlineMath(inlineOutlines(inlineBitmaps(joinedSymbols(out), letters),shapes),rules), hasClip, hasRaster,
+      if(notes.length>1)pairedNoteMarks(out,notes);
+      if (brackets.length>1)bracketedPowers(out,brackets);
+      // A repaired script may now precede the first letter of the next
+      // word. Restore that order only when it completes a verified run.
+      for(let j=2;j<out.length;j++){
+        const a=out[j-2],b=out[j-1],c=out[j];
+        if(!c.verifiedPrint || !a.verifiedPrint || b.verifiedPrint || a.fontName!==c.fontName ||
+           b.rotation || !b.rect || b.lineBreakAfter || b.paragraphBreakAfter ||
+           !Number.isFinite(b.baseline) || Math.abs(a.baseline-c.baseline)>.08 ||
+           c.fontSize>.85*b.fontSize || Math.abs(a.rect[2]-c.rect[0])>.12*c.fontSize ||
+           b.rect[0]-c.rect[2]<.08*b.fontSize || b.rect[0]-c.rect[2]>.72*b.fontSize ||
+           Math.abs(c.baseline-b.baseline)>.62*b.fontSize)continue;
+        out[j-1]=c;out[j]=b;c.spaceAfter=true;
+      }
+      const printed=inlineOutlines(inlineBitmaps(joinedSymbols(out),letters),shapes);
+      const roots=!mathInk.overflow && pageFromDisplay ? mathInk.marks.filter(m=>m[0]==="sqrt")
+        .map(m=>displayRect(m.slice(1),pageFromDisplay)) : [];
+      return { chars: inlineMath(inlineFragments(printed,roots),rules), hasClip, hasRaster,
         mathInk: !mathInk.overflow ? mathInk : undefined };
     } finally {
       canvas.width = canvas.height = 0;
@@ -1373,6 +1886,7 @@ var PDFLayout = (() => {
       }
       if (conflict || left<0 && right<0 || (left<0 || right<0) && Math.min(before,after)>.65) continue;
       const op=run[0].operator;
+      if (op==="]" && (left<0 || before>.18 || !/[\d\p{L})]/u.test(chars[left].c))) continue;
       if (op==="ff" && !/^[a-zA-Z]$/.test(chars[left]?.c||"") && !/^[a-z]$/.test(chars[right]?.c||"")) continue;
       if (/^[−×·≈]$/.test(op) && (right<0 || left<0) &&
           !/[\dα-ωΑ-Ω)\]′″]/u.test((chars[left]?.c||"")+(chars[right]?.c||"")) &&
@@ -1398,16 +1912,22 @@ var PDFLayout = (() => {
     }
   }
 
-  function insertGreek(chars,visible,before,after,{start,end,fontName,operator,em}) {
+  function insertGreek(chars,visible,before,after,{start,end,fontName,operator,em},read=g=>g.c) {
     // A control glyph missing in getPageData() can be followed immediately
     // by a prime or a subscript rather than a character on the baseline.
-    let next=-1,prev=-1,best=Infinity,back=Infinity;
+    let next=-1,prev=-1,best=Infinity,back=Infinity,base=-1;
     for (const [i,g] of chars.entries()) {
       if (g.rotation || g.diagonal || !g.rect || visible.get(i)===false || !Number.isFinite(g.baseline)) continue;
       const dy=Math.abs(g.baseline-start[1])/em;
       if (dy>.58) continue;
       if (Math.abs(g.rect[0]-start[0])<.4 && dy<.09 && /[\p{Script=Greek}µ]/u.test(g.c)) return;
       const gap=(g.rect[0]-end[0])/em,trail=(start[0]-g.rect[2])/em;
+      // The omitted glyph may itself be a subscript. Require a larger
+      // Greek base touching its left edge. A following normal-size word
+      // is not the anchor, even if it starts at the same vertical offset.
+      const drop=(g.baseline-start[1])/g.fontSize;
+      if (em>=g.fontSize*.5 && em<g.fontSize*.89 && drop>=.1 && drop<=.4 &&
+          Math.abs(trail)<.1 && /^[\p{Script=Greek}µ]$/u.test(read(g,i))) base=i;
       const script=g.fontSize<em*.9 && g.fontSize>em*.4;
       if (dy>(script ? .58 : .16)) continue;
       const score=Math.abs(gap)+dy*.4;
@@ -1416,6 +1936,10 @@ var PDFLayout = (() => {
     }
     const symbol={c:operator,u:operator,fontName,fontSize:em,rotation:0,baseline:start[1],
       rect:[start[0],start[1]-em*.22,end[0],start[1]+em*.76],mathFont:true};
+    if (base>=0) {
+      if (after.has(base)) return;
+      prev=base; next=-1;
+    }
     if (next>=0 && !before.has(next)) {
       const right=chars[next];
       symbol.spaceAfter=right.rect[0]-end[0]>em*.16 && right.fontSize>=em*.9;
@@ -1431,6 +1955,137 @@ var PDFLayout = (() => {
       g.spaceAfter=start[0]-g.rect[2]>em*.16;
       after.set(prev,symbol);
     }
+  }
+
+  // Extension brackets can be printed after their argument, with their
+  // origin near the top of the surrounding glyphs. The reader may omit
+  // both and break the row between the argument and its exponent.
+  function bracketedPowers(chars,marks) {
+    for(let i=0;i+1<marks.length;i++) {
+      const a=marks[i],b=marks[i+1],em=a.em;
+      if(a.c!=="[" || b.c!=="]" || a.fontName!==b.fontName ||
+          !(em>1 && em<=80 && Math.abs(b.em-em)<em*.04 && Math.abs(a.y-b.y)<em*.08 &&
+            b.x-a.r>em*.3 && b.x-a.r<em*14))continue;
+      const valid=g=>g?.rect && !g.rotation && !g.diagonal && Number.isFinite(g.baseline);
+      const left=chars.findIndex(g=>valid(g) && Math.abs(g.rect[2]-a.x)<em*.12 &&
+        /^[A-Za-zα-ωΑ-Ω\d]$/u.test(g.c) && Math.abs(g.fontSize-em)<em*.16 &&
+        a.y-g.baseline>em*.57 && a.y-g.baseline<em*.99);
+      if(left<0 || !chars.slice(Math.max(0,left-12),left).some(g=>valid(g) && g.c==="=" &&
+          g.rect[2]<chars[left].rect[0] && chars[left].rect[0]-g.rect[2]<em*6 &&
+          Math.abs(g.baseline-chars[left].baseline)<em*.14))continue;
+      const base=chars[left].baseline;
+      let j=left+1,x=a.r;
+      for(;j<chars.length && j<=left+32;j++) {
+        const g=chars[j];
+        if(!valid(g) || Math.abs(x-g.rect[0])>em*.18 || !(g.rect[2]>g.rect[0]) ||
+            Math.abs(g.baseline-base)>em*.5 || g.rect[2]>b.x+em*.13 ||
+            !/^[A-Za-zα-ωΑ-Ω\d/∕+−×·.-]$/u.test(g.c))break;
+        x=g.rect[2];
+      }
+      const arg=chars.slice(left+1,j),power=chars[j];
+      if(arg.length<3 || Math.abs(x-b.x)>em*.13 || !arg.some(g=>/^[/∕+−×·-]$/.test(g.c)) ||
+          !valid(power) || !/^\d$/.test(power.c) || Math.abs(power.rect[0]-b.r)>em*.12 ||
+          !(power.fontSize>em*.45 && power.fontSize<em*.86 &&
+            power.baseline-base>em*.16 && power.baseline-base<em*.74))continue;
+      const bracket=({x,r,c,fontName})=>({c,u:c,fontName,fontSize:em,baseline:base,
+        rotation:0,mathFont:true,rect:[x,base-em*.36,r,base+em*.91]});
+      chars.splice(j,0,bracket(b));
+      chars.splice(left+1,0,bracket(a));
+      for(const g of [chars[left],arg.at(-1)])g.lineBreakAfter=g.paragraphBreakAfter=g.spaceAfter=false;
+      i++;
+    }
+  }
+
+  // Some producers draw an inline expression by font: operators, then
+  // variables, then all indexes. Reader breaks between those passes are
+  // not paragraph boundaries. Recover only a small, single-baseline run
+  // between real words. Never sort a column, a whole line or a fraction.
+  function inlineFragments(chars,roots=[]) {
+    const horizontal=g=>g?.rect && !(g.rotation || g.diagonal) && g.fontSize>0 && Number.isFinite(g.baseline);
+    const variable=g=>horizontal(g) && !g.mathFont && /^[a-zA-Zﬀ-ﬆ]$/u.test(g.c);
+    const word=(a,b,em)=>variable(a) && variable(b) && !a.spaceAfter &&
+      a.fontSize>=.88*em && b.fontSize>=.88*em && Math.abs(a.baseline-b.baseline)<em*.12 &&
+      Math.abs(b.rect[0]-a.rect[2])<em*.17;
+    const mid=g=>(g.rect[0]+g.rect[2])/2;
+    const ordered=chars.slice();
+    for(let i=1;i+2<ordered.length;i++){
+      const a=ordered[i],b=ordered[i+1];
+      if(!horizontal(a) || !horizontal(b) || b.rect[0]>=a.rect[0]-.22*a.fontSize ||
+         Math.abs(a.baseline-b.baseline)>.78*Math.max(a.fontSize,b.fontSize))continue;
+      const anchor=ordered.slice(Math.max(0,i-10),i+4).find(g=>horizontal(g) && g.mathFont &&
+        g.fontSize>=.94*Math.max(a.fontSize,b.fontSize) && Math.abs(a.baseline-g.baseline)<.54*g.fontSize &&
+        /^[α-ωΑ-Ω′″=±]$/u.test(g.c));
+      if(!anchor)continue;
+      const em=anchor.fontSize, base=anchor.baseline;
+      const fits=g=>horizontal(g) && g.fontSize>=.48*em && g.fontSize<=1.14*em &&
+        Math.abs(g.baseline-base)<em*(g.fontSize<.89*em ? .56:.16) &&
+        /^[α-ωΑ-Ωa-zA-Z\d′″()+−=±/×·.∣|-]$/u.test(g.c);
+      if(!fits(a)||!fits(b))continue;
+      let lo=i,hi=i+1;
+      while(lo>0 && i-lo<36 && fits(ordered[lo-1]) && !word(ordered[lo-2],ordered[lo-1],em))lo--;
+      while(hi+1<ordered.length && hi-i<36 && fits(ordered[hi+1]) && !word(ordered[hi+1],ordered[hi+2],em))hi++;
+      const left=ordered[lo-1],right=ordered[hi+1];
+      const lead=word(ordered[lo-2],left,em) || horizontal(left) && /^[,;:]$/.test(left.c) &&
+        word(ordered[lo-3],ordered[lo-2],em) && Math.abs(left.rect[0]-ordered[lo-2].rect[2])<.36*em;
+      if(hi-lo>=36 || !lead || !word(right,ordered[hi+2],em) ||
+         Math.abs(left.baseline-base)>em*.13 || Math.abs(right.baseline-base)>em*.13)continue;
+      const run=ordered.slice(lo,hi+1).sort((g,h)=>mid(g)-mid(h));
+      const first=run[0], tail=run.at(-1);
+      if(!run.includes(anchor) || !run.some(g=>g.fontSize<.89*em && Math.abs(g.baseline-base)>em*.1) ||
+         first.rect[0]<left.rect[2]-.15*em || first.rect[0]>left.rect[2]+1.28*em ||
+         right.rect[0]<tail.rect[2]-.15*em || right.rect[0]>tail.rect[2]+.9*em ||
+         run.some((g,j)=>j && (g.rect[0]-run[j-1].rect[2]>.72*em ||
+           g.rect[0]-run[j-1].rect[2]<-.23*em || mid(g)-mid(run[j-1])<.07*em)))continue;
+      ordered[lo-1]={...left,lineBreakAfter:false,paragraphBreakAfter:false,spaceAfter:true};
+      for(const [j,g] of run.entries()){
+        const h=run[j+1];
+        ordered[lo+j]={...g,lineBreakAfter:false,paragraphBreakAfter:false,ignorable:false,
+          spaceAfter:!h || h.rect[0]-g.rect[2]>.22*em && h.fontSize>=.89*em && /[=±]/.test(g.c+h.c[0])};
+      }
+      i=hi;
+    }
+    // A single filled path can draw both the hook and the roof, with
+    // no Unicode radical. Its exact span delimits the radicand and the
+    // decoration to remove only if the surrounding prose is replaced.
+    if(!roots.length || roots.length>96)return ordered;
+    for(const box of roots){
+      const [x,y,r,t]=box,h=t-y;
+      if(h<3 || r-x<h*.6 || r-x>h*9)continue;
+      let lo=-1,hi=-1;
+      for(let j=0;j<ordered.length;j++){
+        const g=ordered[j];
+        if(!horizontal(g) || mid(g)<x || mid(g)>r || g.baseline<y-h*.12 || g.baseline>t)continue;
+        if(lo<0)lo=j;
+        hi=j;
+      }
+      if(lo<1 || hi-lo>32 || hi+1>=ordered.length)continue;
+      const left=ordered[lo-1],right=ordered[hi+1];
+      if(!horizontal(left) || !horizontal(right))continue;
+      const em=left.fontSize,base=left.baseline;
+      if(h<.74*em || h>1.65*em || t-base<em*.5 || t-base>em*1.38 ||
+         Math.abs(right.baseline-base)>.22*em || Math.abs(right.fontSize-em)>.18*em ||
+         x-left.rect[2]<-.14*em || x-left.rect[2]>.8*em ||
+         right.rect[0]-r<-.16*em || right.rect[0]-r>.85*em)continue;
+      const prose=ordered.slice(Math.max(0,lo-32),hi+32).map(g=>
+        variable(g) && Math.abs(g.baseline-base)<em*.14 && g.fontSize>=.89*em ? g.c : " ").join("");
+      if(!/[A-Za-z]{3}/.test(prose))continue;
+      const items=ordered.slice(lo,hi+1);
+      if(!items.every((g,j)=>horizontal(g) && g.fontSize>=.46*em && g.fontSize<=1.13*em &&
+          Math.abs(g.baseline-base)<em*(g.fontSize<.89*em ? .58:.2) &&
+          g.rect[0]>=x+.15*em && g.rect[2]<=r+.13*em && (!j || mid(g)>mid(items[j-1])) &&
+          /^[A-Za-zα-ωΑ-Ωµ\d′″()∣|+·/×−.-]$/u.test(g.c)) ||
+         items[0].rect[0]>x+1.3*em || r-items.at(-1).rect[2]>.38*em)continue;
+      const arg=lineText(items.map(g=>({...g,c:g.c==="∣"?"|":g.c,
+        box:g.rect,size:g.fontSize,baselineY:-g.baseline,spaceAfter:false}))).text.replace(/\s/g,"");
+      if(!arg || (arg.match(/\|/g)||[]).length%2 || /[a-z]{4}/.test(FulltextText.plain(arg)))continue;
+      const c="√("+arg+")";
+      const rect=items.reduce((v,g)=>union(v,g.rect),box);
+      ordered[lo-1]={...left,lineBreakAfter:false,paragraphBreakAfter:false,
+        spaceAfter:left.spaceAfter || x-left.rect[2]>.1*em};
+      ordered.splice(lo,items.length,{c,u:c,fontName:items[0].fontName,mathFont:true,fontSize:em,baseline:base,
+        rect,rule:box,rotation:0,spaceAfter:!/^[-,.;:)]$/.test(right.c) && right.rect[0]-r>.07*em});
+    }
+    return ordered;
   }
 
   // Work in original PDF coordinates before line segmentation. A display
@@ -1468,6 +2123,48 @@ var PDFLayout = (() => {
     const out=[];
     for (let i=0;i<atoms.length;i++) {
       const g=atoms[i],base=out.at(-1);
+      // Pillar 5: Inline chemical double bond (C=O, O–C=O, C=C, C=N) drawn as two
+      // parallel horizontal vector rules between adjacent element letters.
+      if (base?.rect && g.rect && !base.rotation && !base.diagonal && !g.rotation && !g.diagonal &&
+          /^[CNOSP]$/.test(base.c) && /^[CNOSP]$/.test(g.c) &&
+          Math.abs(base.baseline - g.baseline) < base.fontSize * 0.14) {
+        const em = base.fontSize, gapL = base.rect[2], gapR = g.rect[0], gapW = gapR - gapL;
+        if (gapW >= em * 0.18 && gapW <= em * 1.35) {
+          const yLo = base.baseline + em * 0.10, yHi = base.baseline + em * 0.72;
+          const pair = rules.filter(([lx, ry, rx, kind]) =>
+            kind !== "digit" && ry >= yLo && ry <= yHi &&
+            rx - lx >= em * 0.16 && rx - lx <= gapW + em * 0.25 &&
+            lx >= gapL - em * 0.20 && rx <= gapR + em * 0.20);
+          if (pair.length >= 2) {
+            pair.sort((u, v) => u[1] - v[1]);
+            let matched;
+            for (let p = 0; p + 1 < pair.length; p++) {
+              const r1 = pair[p], r2 = pair[p + 1];
+              const dy = Math.abs(r2[1] - r1[1]);
+              if (dy >= em * 0.06 && dy <= em * 0.45 &&
+                  Math.abs(r1[0] - r2[0]) <= em * 0.22 &&
+                  Math.abs(r1[2] - r2[2]) <= em * 0.22) {
+                matched = [r1, r2];
+                break;
+              }
+            }
+            if (matched) {
+              const [r1, r2] = matched;
+              const rx0 = Math.min(r1[0], r2[0]), rx1 = Math.max(r1[2], r2[2]);
+              const ry0 = Math.min(r1[1], r2[1]) - em * 0.08, ry1 = Math.max(r1[1], r2[1]) + em * 0.08;
+              out[out.length - 1] = { ...resetBreak(base), spaceAfter: false };
+              out.push({
+                ...resetBreak(g), c: "=", u: "=",
+                rect: [rx0, ry0, rx1, ry1], baseline: base.baseline, fontSize: em,
+                mathExt: false, mathFont: true, spaceAfter: false,
+                rule: [rx0, ry0, rx1, ry1]
+              });
+              out.push(g);
+              continue;
+            }
+          }
+        }
+      }
       const radical=g.c==="√";
       // Inline 1/3 and 2/3 may follow a word or end a printed line. Both
       // digits must straddle a short rule at the same x. Do not flatten
@@ -1590,13 +2287,11 @@ var PDFLayout = (() => {
     const size = normal.length ? median(normal.map(g => g.size)) : nominalSize;
     const boxX0 = (it, idx) => it.glyph.box?.[0] ?? it.glyph.rect?.[0] ?? idx;
     const boxX1 = (it, idx) => it.glyph.box?.[2] ?? it.glyph.rect?.[2] ?? (idx + 1);
-    const tagged = glyphs.map(glyph => {
-      const offset = (glyph.baselineY - baseline) / size;
-      const script = glyph.size < size * 0.89 && Math.abs(offset) >= 0.10 && Math.abs(offset) <= 0.95;
-      // Unicode prime marks and combining diacritics carry their own vertical positioning.
-      const kind = script && !glyph.scriptBase && !/^[′″‴\u0300-\u036f]+$/u.test(glyph.c) ? (offset > 0 ? "sub" : "sup") : "";
-      return { glyph, kind, spaceAfter: !!glyph.spaceAfter };
-    });
+    const kinds=glyphs.map(g=>g.scriptBase ? "" :
+      FulltextText.scriptKind(g.c,g.size/size,(g.baselineY-baseline)/size));
+    FulltextText.attachedIndices(glyphs,kinds);
+    const tagged=glyphs.map((glyph,i)=>({glyph,kind:kinds[i],spaceAfter:!!glyph.spaceAfter}));
+    FulltextReading.centeredEnglish(tagged,size);
     for (let i = 0; i < tagged.length; ) {
       if (!tagged[i].kind) { i++; continue; }
       let j = i;
@@ -1666,7 +2361,10 @@ var PDFLayout = (() => {
     const xCenterDist = (a, b) => Math.abs((boxX0(a, 0) + boxX1(a, 0)) / 2 - (boxX0(b, 0) + boxX1(b, 0)) / 2);
     for (let i = 0; i + 1 < tagged.length; i++) {
       const mark = tagged[i];
-      if (!/^[\u0300-\u036f]$/u.test(mark.glyph.c)) continue;
+      // NFKC of a spacing diaeresis can start with U+0020. Retain
+      // the printed box when moving that combining mark to its vowel.
+      if (!/^\s?[\u0300-\u036f]$/u.test(mark.glyph.c)) continue;
+      if(mark.glyph.c.length===2)mark.glyph={...mark.glyph,c:mark.glyph.c.trimStart()};
       const nxt = tagged[i + 1];
       if (/^[\u0300-\u036f]$/u.test(nxt.glyph.c)) continue;
       const prev = i > 0 ? tagged[i - 1] : null;
@@ -1685,6 +2383,16 @@ var PDFLayout = (() => {
         }
       }
       if (moveAfterNext) {
+        // The PDF advance to a narrow accent can mimic a word space.
+        // Recheck the two base letters after reordering. A real gap,
+        // a formula boundary or missing glyph coordinates must survive.
+        if(prev?.spaceAfter && !prev.kind && !nxt.kind &&
+            /^[A-Za-z]$/.test(prev.glyph.c) && /^[a-z]$/.test(nxt.glyph.c) &&
+            /^[\u0300\u0301\u0308]$/u.test(mark.glyph.c) &&
+            [prev,mark,nxt].every(t=>t.glyph.box || t.glyph.rect) &&
+            xOverlap(mark,nxt)>size*.06 &&
+            Math.abs(boxX0(nxt,i+1)-boxX1(prev,i-1))<=size*.06 &&
+            Math.abs(nxt.glyph.baselineY-prev.glyph.baselineY)<=size*.12)prev.spaceAfter=false;
         const nextSpace = nxt.spaceAfter;
         nxt.spaceAfter = false;
         mark.spaceAfter = nextSpace;
@@ -1733,7 +2441,20 @@ var PDFLayout = (() => {
     text = text.trim();
     if (!/^[\u0305\s]+$/u.test(text)) text = text.replace(/\u0305{2,}/gu, "");
     text = text
+      // TeX often prints the ring before the capital A. Join the pair
+      // before removing whitespace around combining marks, otherwise
+      // the degree accent ends up attached to the preceding decimal.
+      .replace(/(\d)\s*[\u030a˚]\s*A(?=$|[\s,.;:)/\-–])/gu,"$1 Å")
+      .replace(/(\d)\s*A\s*[\u030a˚](?=$|[\s,.;:)/\-–])/gu,"$1 Å")
+      .replace(/([/∕])\s*[\u030a˚]\s*A(?=$|[\s,.;:)/\-–])/gu,"$1Å")
+      .replace(/Å\s+(?=[,.;:)\]])/gu,"Å")
       .replace(/\s+(?=[\u0300-\u036f])/gu, "")
+      .replace(/[AEIOUaeiou][\u0300\u0301\u0308]/gu,s=>s.normalize("NFC"))
+      // Two spacing macrons can introduce a false word boundary
+      // between adjacent barred Miller–Bravais indices. Keep deliberately
+      // spaced digits and ordinary parenthesised quantities unchanged.
+      .replace(/([({\[⟨])(\d?\d[\u0304\u0305]) +(\d[\u0304\u0305]\d{0,2})([)}\]⟩])/gu,
+        (all,l,a,b,r)=>a.length+b.length===6 && ")}]⟩"["({[⟨".indexOf(l)]===r ? l+a+b+r : all)
       .replace(/\bA\s*\u030a(?:\s+(?=[.,;:]|$))?/gu, "Å")
       .replace(/([+−-])\s*j\s+(?=[εμ])/gu, "$1j")
       .replace(/(<sup>\s*[(−+\-])<\/sup>\s+<sup>/gu, "$1")
@@ -1750,6 +2471,15 @@ var PDFLayout = (() => {
       .replace(/([α-ωΑ-Ω])([’']{1,3})/gu, (_, c, marks) => c + "′".repeat(marks.length))
       .replace(/(?<!["“])([α-ωΑ-Ω])["”]/gu, "$1″")
       .replace(/′′′/g, "‴").replace(/′′/g, "″");
+    // A baseline shifted equals sign is not part of the variable index.
+    // In a complex pair an overprinted double accent can be encoded as a
+    // brace. Require the matching prime and the verified accent font.
+    text=text.replace(/([εμ])(<sub>[rR]<\/sub>)\s*<sub>=<\/sub>\s*(?=\1′)/gu,"$1$2 = ");
+    if(text.includes("}") && glyphs.some(g=>g.c==="}" && fontFamilyName(g.fontName)==="AdvP4C4E59"))
+      text=text.replace(/([εμ])′(\s*[+−-]\s*[ij]\s*\1)\}(?=\s*[),.;])/gu,"$1′$2″");
+    if(text.includes("-–") && glyphs.some(g=>g.c==="–" && fontFamilyName(g.fontName)==="ESSTIXFive"))
+      text=text.replace(/\b([A-Z][a-z]?)-–(?=[A-Z]|\d+(?:\.\d+)?\s*(?:wt|at)\.?\s*%)/g,
+        (full,atom)=>FulltextText.isElementSymbol(atom)?atom+"–":full);
     return { text, size, mathExtOnly, mathFontRatio };
   }
 
@@ -1830,11 +2560,57 @@ var PDFLayout = (() => {
     return chars;
   }
 
+  // A glyph in a symbol subset can report a curly quote while printing
+  // an em-wide ornament. Leave its actual outline on the image and start
+  // translation at the heading. Never infer which shape the font draws.
+  function headingOrnament(glyphs) {
+    if(glyphs.length<5 || glyphs.length>64)return false;
+    const [mark,first]=glyphs,em=mark.size;
+    if(!/^[’‘']$/u.test(mark.c) || !/^(?:AdvEls-ent\d+|Wingdings(?:-?[1-3])?|ZapfDingbats|Webdings)$/i.test(fontFamilyName(mark.fontName)) ||
+       !(em>0) || mark.rotation || mark.bitmap || mark.rule || !first.fontName ||
+       first.fontName===mark.fontName || Math.abs(first.size-em)>.18*em)return false;
+    const [x,t,r,b]=mark.box,gap=first.box[0]-r;
+    return r-x>=.8*em && r-x<=1.35*em && b-t>.68*em && b-t<1.4*em &&
+      Math.abs(t-first.box[1])<.27*em && gap>=.12*em && gap<=.95*em &&
+      /^[A-Z][A-Z ,&-]{3,62}$/u.test(glyphs.slice(1).map(g=>g.c).join(""));
+  }
+
+  // Repeated paint passes in PDF artwork can be interleaved by the
+  // reader into "AA ll". Do not deduplicate by character alone. A
+  // sequence of two distinct adjacent glyphs must be painted twice
+  // at the same position, size and baseline. Leave zero-width marks,
+  // radical pieces, coincident operators and isolated repeats alone.
+  function collapseOverprints(glyphs){
+    if(glyphs.length<4 || !glyphs.some((g,i)=>i>0 && g.c===glyphs[i-1].c))return glyphs;
+    const twin=(a,b)=>{
+      if(!a || !b || a.c!==b.c || a.fontName!==b.fontName || a.mathExt || b.mathExt ||
+         a.bitmap || b.bitmap || a.rule || b.rule || !/^[\p{L}\p{Nd},.;:]$/u.test(a.c) ||
+         !a.box || !b.box || a.box[2]-a.box[0]<.5 || a.box[3]-a.box[1]<1)return false;
+      const tol=Math.min(.04,.006*(a.box[3]-a.box[1]));
+      return a.box.every((v,i)=>Math.abs(v-b.box[i])<=tol);
+    };
+    const out=[];
+    for(let i=0;i<glyphs.length;){
+      let j=i;
+      while(twin(glyphs[j],glyphs[j+1]))j+=2;
+      if(j-i>=4 && glyphs.slice(i+1,j).some(g=>g.c!==glyphs[i].c) &&
+          glyphs.slice(i,j).some(g=>/\p{L}/u.test(g.c))){
+        for(;i<j;i+=2){
+          const a=glyphs[i],b=glyphs[i+1];
+          out.push({...a,spaceAfter:a.spaceAfter||b.spaceAfter,bold:a.bold||b.bold});
+        }
+      }else out.push(glyphs[i++]);
+    }
+    return out.length!==glyphs.length?out:glyphs;
+  }
+
   function linesForPage(chars, view, unit) {
     const result = [];
     let glyphs = [], stackBase;
     function finish(paragraphEnd, preserveMath = false) {
       if (!glyphs.length) return;
+      if(!preserveMath)glyphs=collapseOverprints(glyphs);
+      if(!preserveMath && headingOrnament(glyphs))glyphs.shift();
       const { text, size, mathExtOnly, mathFontRatio } = lineText(glyphs);
       if (text) {
         // A stacked exponent may be drawn before the base and before the
@@ -1865,6 +2641,7 @@ var PDFLayout = (() => {
         const subsetPanels=[];
         const subsetKey=FulltextReading.subsetKey(glyphs,subsetPanels);
         const bitmapRects = glyphs.filter(g => g.bitmap).map(g => g.box);
+        const detachedBars = glyphs.filter(g => g.detachedBar).map(g => g.detachedBar);
         const ruleRects = glyphs.filter(g=>g.rule).map(g=>displayRect(g.rule,view));
         const probes = [];
         if (typeof FulltextRecognition !== "undefined" && FulltextRecognition.priority(text)) {
@@ -1888,6 +2665,7 @@ var PDFLayout = (() => {
           ...(ruleRects.length ? {ruleRects} : {}),
           ...(probes.length ? {probes} : {}),
           ...(bitmapRects.length ? { bitmapRects } : {}),
+          ...(detachedBars.length ? {detachedBars} : {}),
           text, rect: glyphs.map(g => g.box).reduce(union), size,
           glyphBoxes: glyphs.map(g => [g.c, g.box[0], g.box[1], g.box[2], g.box[3]]),
           equation: preserveMath || FulltextText.isEquation(text) || mathExtOnly ||
@@ -1902,6 +2680,7 @@ var PDFLayout = (() => {
           italic: glyphs.filter(g => g.italic || /italic|oblique/i.test(g.fontName)).length > glyphs.length / 2,
           paragraphEnd, dehyphenate: !!glyphs[glyphs.length - 1].ignorable
         });
+        if(typeof FulltextVerification!=="undefined")FulltextVerification.capture(result.at(-1),glyphs);
       }
       glyphs = [];
       stackBase = undefined;
@@ -1934,6 +2713,21 @@ var PDFLayout = (() => {
       const origin = baselineOrigin(g);
       const baselineY = origin ? point(view, ...origin)[1] : NaN;
       const prev = glyphs[glyphs.length - 1];
+      // A zero-advance legacy overprint can duplicate the punctuation
+      // after an already closed inline expression. Require the complete
+      // parenthesis, a stranded dot and a lower-case continuation. A
+      // visible private-use symbol or a real sentence end stays intact.
+      if(cleanedChar==="\uf029" && right-x<.01 && !g.rotation && !g.lineBreakAfter &&
+         prev?.c==="." && glyphs.at(-2)?.c===")" && fontFamilyName(prev.fontName)===fontFamilyName(g.fontName) &&
+         Math.abs(x-prev.box[2])<size*.05 && Math.abs(y-prev.box[1])<size*.05 &&
+         /^TimesNewRomanPSMT$/.test(fontFamilyName(g.fontName)) &&
+         /\([α-ω][a-z0-9′″]{0,4}\)\.$/u.test(glyphs.slice(-8).map(a=>a.c).join("")) &&
+         /^(?:of|in|on|for|with|and)(?:\b|[A-Z])/.test(chars.slice(i+1,i+7)
+           .map(a=>a.c+(a.spaceAfter?" ":"")).join("").trimStart())){
+        glyphs.pop();
+        glyphs.at(-1).spaceAfter=true;
+        continue;
+      }
       if (prev) {
         const prevRight = glyphs.length >= 2 ? Math.max(prev.box[2], glyphs[glyphs.length - 2].box[2]) : prev.box[2];
         const gap = x - prevRight;
@@ -2233,6 +3027,36 @@ var PDFLayout = (() => {
   const creditRE=/\b(?:reprinted|reproduced|adapted from|permission (?:of|from)|copyright)\b|©\s*\d{4}/i;
   function hangingCaption(cap,next,lines) {
     const em=cap.size, [x,y,right]=next.rect, indent=x-cap.rect[0];
+    // Some tables have their title in a margin, beside the first
+    // row. Its continuation can share a baseline with several cells.
+    // Require an unfinished title, a grammatical continuation, and a
+    // separate series of aligned rows outside both title lines.
+    if(Math.abs(indent)<em*.45 && y>cap.rect[1]+em*.75 && y<cap.rect[3]+em*.75 &&
+       Math.abs(next.size-em)<em*.1 && !next.ruledCell && !next.identifier && !next.rotation && !next.ocr &&
+       /^table\s+(?:S?\d+|[IVX]+)[.:]?\s+\p{L}.{4}/iu.test(cap.text) && !/[.!?:;]$/.test(cap.text) &&
+       /^(?:of|for|in|at|on|from|with|and|under|between)\s+\S/u.test(next.text)){
+      const edge=Math.max(cap.rect[2],right);
+      const headers=lines.filter(l=>l!==cap && l!==next && l.rect[0]>edge+em &&
+        Math.abs(l.rect[1]+l.rect[3]-y-next.rect[3])<em*1.35);
+      if(headers.length>=2 && !lines.some(l=>l!==cap && l!==next && l.rect[0]<edge &&
+          l.rect[2]>x && l.rect[1]>next.rect[3] && l.rect[1]<next.rect[3]+4*em) &&
+         headers.some(h=>lines.some(l=>l.rect[1]>next.rect[3] && l.rect[1]<next.rect[3]+em*3 &&
+           Math.abs(l.rect[0]-h.rect[0])<em && /\d/.test(l.text))))return true;
+    }
+    // A short last clause is sometimes centered under the entire
+    // caption. It may carry only the duration or temperature. Require
+    // a common center, an unfinished sentence and an isolated baseline.
+    if(!next.identifier && !next.equation && !next.tableCell && !next.rotation &&
+       Math.abs(next.size-em)<em*.1 && y>cap.rect[1]+em*.72 && y<cap.rect[3]+em*.63 &&
+       indent>em*.5 && Math.abs(x+right-cap.rect[0]-cap.rect[2])<em*.78 &&
+       cap.rect[2]-cap.rect[0]>em*13 && /^(?:fig(?:ure)?\.?|plate|scheme)\s*S?\d+[a-z]?[.:]?\s+.{11}/i.test(cap.text) &&
+       !/[.!?:;]["'”’)\]]*$/.test(cap.text) && /[.)]$/.test(next.text) &&
+       (/^[a-z]{2,}\b/.test(next.text) ||
+         /\([aA]\)/.test(cap.text) && /^\([bB]\)\s+\p{L}/u.test(next.text) ||
+         /\b(?:at|for|and|after|to|from|of|between)$/i.test(cap.text) &&
+         /^\d+(?:\.\d+)?\s*(?:°[CF]|K|[mkMG]?Hz|hr?s?\.?|s|min|nm|mm|μm)\b/.test(next.text)) &&
+       !lines.some(l=>l!==next && l!==cap && l.rect[0]<cap.rect[2]+em && l.rect[2]>cap.rect[0]-em &&
+         Math.abs(l.rect[1]+l.rect[3]-y-next.rect[3])<em*.85))return true;
     if(indent<em*2.4 || indent>em*7 || right>cap.rect[2]+em || x>cap.rect[2]-em ||
        y<cap.rect[1]+em*.55 || y>cap.rect[3]+em*.66 ||
        Math.abs(next.size-em)>em*.14 || next.identifier || next.equation)return false;
@@ -2242,6 +3066,85 @@ var PDFLayout = (() => {
        !/[a-z]{3}/.test(last) || /^(?:table|fig(?:ure)?\.?|scheme|plate)\s*(?:S?\d+|[IVX]+)\b/i.test(last))return false;
     return !lines.some(l=>l!==next && l!==cap && l.rect[0]<cap.rect[2] && l.rect[2]>cap.rect[0] &&
       Math.abs(l.rect[1]+l.rect[3]-y-next.rect[3])<em*.85);
+  }
+
+  // Some publishers draw table edges as graphics that leave no native
+  // rules. Bind a note to the same printed key in a caption or cell only
+  // after finding repeated data rows beside that caption's margin.
+  function tableNotes(lines, cells, width = 600) {
+    if(cells.size<6)return;
+    const marker=l=>l.text.trim().match(/^(?:<sup>\(?([a-z†‡]|\*{1,3})\)?<\/sup>|\(([a-z])\)|(\*{1,3}|[†‡]))\s*(?=[A-Za-z])/u)
+      ?.slice(1).find(Boolean);
+    const eligible=l=>!l.rotation && !l.ocr && !l.identifier && !l.ruledCaption && l.size>0;
+    const notes=lines.filter(l=>eligible(l) && marker(l));
+    if(!notes.length)return;
+    const titles=lines.filter(l=>eligible(l) && /^table\s+(?:S?\d+|[IVX]+)\b/i.test(l.text.trim()) &&
+      !/^table\s+(?:S?\d+|[IVX]+)\s+(?:shows?|lists?|reports?|summarizes?|presents?|contains?)\b/i.test(l.text.trim()))
+      .sort((a,b)=>b.rect[1]-a.rect[1]);
+    const kept=new Set();
+    for(const first of notes.sort((a,b)=>a.rect[1]-b.rect[1])){
+      if(kept.has(first))continue;
+      const em=first.size,[x,y]=first.rect;
+      const title=titles.find(l=>l.rect[3]<y && Math.abs(l.rect[0]-x)<em*1.3 &&
+        y-l.rect[3]<em*72 && l.size>=em*.8);
+      if(!title)continue;
+      const left=title.rect[0];
+      const grid=[...cells].filter(l=>eligible(l) && l!==title && !marker(l) &&
+        l.rect[0]>=left-em*.5 && l.rect[1]>=title.rect[3] && l.rect[3]<y+em*.1 &&
+        l.size>=em*.72 && l.size<=em*1.4).sort((a,b)=>b.rect[3]-a.rect[3]);
+      if(grid.length<6 || y-grid[0].rect[3]>em*1.8)continue;
+      const rows=[];
+      for(const cell of grid){
+        if(y-cell.rect[3]>em*5)break;
+        if(!rows.length || rows.at(-1)[0].rect[3]-cell.rect[3]>em*.54)rows.push([]);
+        rows.at(-1).push(cell);
+      }
+      const data=rows.filter(row=>row.length>=3 && row.some(l=>Math.abs(l.rect[0]-left)<em*1.3) &&
+        row.some(l=>/\d/.test(l.text)));
+      if(data.length<2)continue;
+      const right=Math.max(...data.flat().map(l=>l.rect[2]));
+      const keys=new Set();
+      for(const l of [title,...grid]){
+        if(l.rect[0]>right+em*2)continue;
+        for(const m of l.text.matchAll(/<sup>\(?([A-Za-z†‡]|\*{1,3})\)?<\/sup>|\(([a-z])\)|(\*{1,3}|[†‡])(?=\s|$)/gu))
+          keys.add((m[1]||m[2]||m[3]).toLowerCase());
+      }
+      if(!keys.has(marker(first)) || first.rect[2]>right+em*3)continue;
+      // Wide/landscape full-width tables often carry prose footnotes in small type
+      // (e.g. "<sup>a</sup> Binding energies are significant to 0.1 eV..."). Leave
+      // those translatable instead of locking them inside tableCell.
+      if(right-left>width*0.52 && em<7.5 &&
+         /^<sup>\(?[a-z*†‡]\)?<\/sup>\s*[A-Z]/u.test(first.text.trim()) &&
+         (FulltextText.plain(first.text).match(/[a-z]{3,}/gi)||[]).length>=5)continue;
+      const tail=lines.filter(l=>l.rect[1]>=y && l.rect[1]-y<em*12 && l.rect[0]>=left-em*.6 &&
+        l.rect[0]<=right).sort((a,b)=>a.rect[1]-b.rect[1]);
+      let prev;
+      for(const l of tail){
+        if(!eligible(l) || l.rect[0]>left+em*1.3 || l.rect[2]>right+em*3 ||
+           Math.abs(l.size-em)>em*.12 || prev && (l.rect[1]-prev.rect[3]>em*.85 || l.rect[1]-prev.rect[1]<em*.65))break;
+        const key=marker(l);
+        const wrap=prev && prev.rect[2]>=right-em && !/[.!?]$/.test(prev.text.trim()) &&
+          /^[a-z]/.test(l.text.trim());
+        if(key ? !keys.has(key) : !wrap)break;
+        kept.add(l);
+        prev=l;
+      }
+    }
+    for(const l of kept)cells.add(l);
+  }
+
+  // A short final line may sit alongside cells in another column
+  // or just above the first row of a displayed formula. Establish ownership
+  // from its own preceding prose before inferring an equation or a grid from its neighbours.
+  function paragraphTail(l,lines,width,excluded) {
+    if(l.ruledCell || l.identifier || l.rotation || l.ocr || l.equation || l.ai?.role==="table" ||
+       !/^\p{Ll}[\s\S]*[.!?]$/u.test(l.text.trim()))return false;
+    const [x,y,r]=l.rect,em=l.size;
+    return lines.some(v=>v!==l && !v.paragraphEnd && !v.ruledCell && !v.identifier && !v.rotation &&
+      !v.equation && !v.ocr && !excluded.has(v) && Math.abs(v.rect[0]-x)<em*.5 &&
+      v.rect[3]>y-em*.8 && v.rect[3]<y+em*.14 && v.rect[1]<y-em*.7 &&
+      v.rect[2]-x>width*.33 && v.rect[2]>r+em*4 && Math.abs(v.size-em)<em*.08 &&
+      !/[.!?:]$/u.test(v.text.trim()) && (FulltextText.plain(v.text).match(/\p{L}{2,}/gu)||[]).length>=5);
   }
 
   function tableCells(lines, width, regions) {
@@ -2271,7 +3174,7 @@ var PDFLayout = (() => {
           !lines.some(o=>o!==cand && o.rect[0]<cand.rect[2]+cap.size*2 &&
             o.rect[2]>cand.rect[0]-cap.size*2 &&
             Math.abs(o.rect[1]+o.rect[3]-cand.rect[1]-cand.rect[3])<cap.size*.85);
-        const wrapped=tail===cap ? centered || hangingCaption(cap,cand,lines) :
+        const wrapped=tail===cap ? cand.ruledCaption || centered || hangingCaption(cap,cand,lines) :
           !tail.paragraphEnd && Math.abs(cand.rect[0]-tail.rect[0])<cap.size*.5 &&
           cand.rect[0]-cap.rect[0]>cap.size*2.4 && cand.rect[2]<cap.rect[2]+cap.size &&
           cand.rect[1]>tail.rect[1]+cap.size*.55 && cand.rect[1]-tail.rect[3]<cap.size*.65 &&
@@ -2279,6 +3182,7 @@ var PDFLayout = (() => {
           !lines.some(o=>o!==cand && o.rect[0]<cap.rect[2] && o.rect[2]>cap.rect[0] &&
             Math.abs(o.rect[1]+o.rect[3]-cand.rect[1]-cand.rect[3])<cap.size*.85);
         if (!wrapped && Math.abs(cand.rect[0] - cap.rect[0]) > cap.size * 2.5) continue;
+        if (cand.ruledCell) break;
         if (Math.abs(cand.size - cap.size) > cap.size * 0.18) continue;
         const candPlain = FulltextText.plain(cand.text).trim();
         if (/^(?:table|fig(?:ure)?\.?|scheme|plate)\s*S?\d+[.:|]?(?:\s|$)/i.test(candPlain)) break;
@@ -2295,7 +3199,7 @@ var PDFLayout = (() => {
     }
     for (const line of [...lines].sort((a,b) => a.rect[1] - b.rect[1])) {
       const [x, y, right, bottom] = line.rect;
-      if (right - x > width * 0.42 || /^(?:table|fig(?:ure)?\.?)\s*[\dIVX]/i.test(line.text)) continue;
+      if (right - x > width * 0.42 || paragraphTail(line,lines,width,captionLines) || /^(?:table|fig(?:ure)?\.?)\s*[\dIVX]/i.test(line.text)) continue;
       const center = (y + bottom) / 2;
       let row = rows.at(-1);
       if (!row || Math.abs(center - row.center) > line.size * 0.43) {
@@ -2305,6 +3209,24 @@ var PDFLayout = (() => {
       row.entries.push(line);
     }
     const eqNumCellRE = /^\(\d+[a-z]?\)$/i;
+    // An interleaved equation can masquerade as a row of numbers.
+    // Identify the tag before using repeated x positions as table
+    // evidence, also for a second row containing just the subscripts.
+    const markedMath=new Set();
+    if (lines.some(l=>/^\(\s*(?:[·.]|[A-Z][·.-]\d+)?\s*\)$/.test(l.text))) {
+      const tags=FulltextText.displayTags(lines,width,l=>l.ruledCell || l.identifier || l.ai?.role==="table");
+      for(const tag of tags){
+        const em=tag.size,[x,y,,b]=tag.rect;
+        const same=l=>Math.abs(l.rect[1]+l.rect[3]-y-b)<em*1.35 && l.rect[2]<x &&
+          x-l.rect[0]<width*.7 && !l.ruledCell && !l.identifier && l.ai?.role!=="table";
+        const anchor=lines.find(l=>same(l) && /[=≡≤≥≈]/.test(l.text) &&
+          (l.equation || l.mathFontRatio>.25) && !/[a-z]{4}/.test(l.text));
+        if(!anchor)continue;
+        tag.lines.forEach(l=>markedMath.add(l));
+        for(const l of lines)if(same(l) && l.rect[2]>=anchor.rect[0]-em*7 &&
+          l.rect[0]<=anchor.rect[2]+em*7)markedMath.add(l);
+      }
+    }
     const mergeRowSpans = (entries, gapMin) => {
       const sorted = entries
         .filter(l => !eqNumCellRE.test(FulltextText.plain(l.text).trim()))
@@ -2322,6 +3244,7 @@ var PDFLayout = (() => {
       return spans;
     };
     const isDisplayMathRow = entries => {
+      if(entries.some(l=>markedMath.has(l)))return true;
       const txt = entries.map(l => FulltextText.plain(l.text).trim()).join(" ");
       return /[√∑∫∏⎛⎝⎞⎠⎡⎣⎤⎦∣⃒\u0305]|\b(?:sin|cos|tan|sinh|cosh|tanh|ln|log|exp)\b/u.test(txt) ||
         entries.some(l => eqNumCellRE.test(FulltextText.plain(l.text).trim()) && l.rect[0] > width * 0.38);
@@ -2407,6 +3330,14 @@ var PDFLayout = (() => {
         if (!scoped.length) continue;
         const sorted = [...scoped].sort((a, b) => a.rect[0] - b.rect[0]);
         const gap = Math.min(...sorted.map(l => l.rect[1])) - prevBottom;
+        // A small italic subsection can be the first short line below
+        // a full-width table. Require a new paragraph aligned under it;
+        // a decimal, a row name or a unit alone cannot end the grid.
+        if(startedTable && gap>baseSize && sorted.length<=2 && sorted.some(l=>
+          !l.ruledCell && !l.identifier && /^\d{1,2}(?:\.\d{1,2}){1,4}\.\s+\p{Lu}[\p{L} -]{4,75}$/u.test(l.text) &&
+          sortedByY.some(v=>v.rect[1]>l.rect[3] && v.rect[1]<l.rect[3]+l.size*2.3 &&
+            Math.abs(v.size-l.size)<l.size*.1 && Math.abs(v.rect[0]-l.rect[0])<l.size*2.4 &&
+            v.rect[2]>l.rect[2]+l.size*4 && !v.identifier && !v.ruledCell && prose(v))))break;
         // The grid pass above intentionally skips lines wider than 42%
         // of the sheet. In a two-column journal the first prose line
         // after a grid can exceed that threshold by a single point.
@@ -2493,9 +3424,40 @@ var PDFLayout = (() => {
         cells.add(line);
       }
     }
+    // A whole row may be emitted as one prose run, including a text-only
+    // header. Require three real column starts, each independently
+    // repeated at two other baselines inside this captioned table. The
+    // native check also works when the region detector returns only a
+    // table, with no paragraph region to trigger another grouping pass.
+    if(cells.size>=6 && captionMap.size)for(const l of lines){
+      const em=l.size;
+      if(cells.has(l) || captionLines.has(l) || l.ruledCaption || l.identifier ||
+          l.rotation || l.ocr || l.frameEquation || l.equation || !l.glyphBoxes?.length ||
+          !(em>0 && l.rect[2]-l.rect[0]>em*10) || !/[a-z]{3}/i.test(l.text))continue;
+      const g=l.glyphBoxes,starts=[g[0][1]];
+      for(let j=1;j<g.length;j++)if(g[j][1]-g[j-1][3]>.68*em)starts.push(g[j][1]);
+      if(starts.length<3 || starts.length>18 ||
+          starts.some((x,j)=>j>0 && x-starts[j-1]<em*2))continue;
+      const caption=[...captionMap.keys()].filter(c=>/^table\s*(?:S?\d+|[IVX]+)\b/i.test(c.text) &&
+        c.rect[1]<l.rect[1] && Math.abs(c.rect[0]-starts[0])<em*2 &&
+        Math.abs(c.size-em)<em*.28).sort((a,b)=>b.rect[1]-a.rect[1])[0];
+      if(!caption)continue;
+      const anchors=[...cells].filter(c=>!c.ocr && !c.rotation && !c.identifier && !c.frameEquation &&
+        !captionLines.has(c) && c.rect[1]>caption.rect[1] && Math.abs(c.size-em)<em*.18 &&
+        Math.abs(c.rect[1]-l.rect[1])<em*34 && Math.abs(c.rect[1]-l.rect[1])>em*.6);
+      const stable=starts.every(x=>{
+        const points=anchors.filter(c=>Math.abs(c.rect[0]-x)<em*.2);
+        return points.length>=2 && points.some(c=>Math.abs(c.rect[1]-points[0].rect[1])>.75*em);
+      });
+      if(stable && anchors.some(c=>Math.abs(c.rect[1]-l.rect[1])<em*5))cells.add(l);
+    }
     // Survive a second grouping pass after local recognition. The native
     // border information need not be retained in the per-page OCR result.
-    for(const l of lines)if(l.ruledCell)cells.add(l);
+    for(const l of lines){
+      if(l.ruledCell)cells.add(l);
+      else if(l.ruledCaption)cells.delete(l);
+    }
+    tableNotes(lines,cells,width);
     return cells;
   }
 
@@ -2514,7 +3476,7 @@ var PDFLayout = (() => {
     };
     for(let i=0;i<lines.length;i++){
       const a=lines[i], b=lines[i+1], g=a.glyphBoxes;
-      if (!g?.length || a.identifier || a.ocr || cells.has(a) || references.has(a)) {out.push(a);continue;}
+      if (!g?.length || a.identifier || a.ocr || a.nomenclatureDef || cells.has(a) || references.has(a)) {out.push(a);continue;}
       const n=t=>Array.from(FulltextText.plain(t).replace(/\s+/g,"")).length;
       // A hyphenated word can end beside a large built-up expression.
       // Select the prose prefix by its printed glyphs (including fi/fl)
@@ -2629,48 +3591,89 @@ var PDFLayout = (() => {
     return null;
   }
 
-  function groupsForPage(lines, width, height, references, regions) {
-    const cells = tableCells(lines, width, regions);
-    for (const line of lines) line.tableCell = cells.has(line);
-    FulltextReading.joinStacks(lines,cells,references);
-    lines=inlineBoundaries(FulltextReading.inlineRows(lines,cells,references),cells,references);
-    const equationNumbers = lines.filter(line => !cells.has(line) && !references.has(line) &&
-      /^\(\d+[a-z]?\)$/i.test(FulltextText.plain(line.text).trim()));
-    // Recover equation numbers split by font into separate "(", "1", ")" or "( )" + "1" fragments on the right margin.
-    const eqMatched = new Set(equationNumbers);
-    for (let i = 0; i < lines.length; i++) {
-      const first = lines[i];
-      if (eqMatched.has(first) || first.rect[0] <= width * 0.35 || first.rect[2] - first.rect[0] > first.size * 3) continue;
-      const cluster = lines.filter(l => !eqMatched.has(l) && l.rect[0] > width * 0.35 &&
-        l.rect[2] - l.rect[0] <= first.size * 3 && Math.abs(l.rect[1] - first.rect[1]) <= first.size * 0.5 &&
-        Math.abs(l.rect[0] - first.rect[0]) <= first.size * 4);
-      if (cluster.length >= 2 && cluster.length <= 4 && !cluster.some(l => cells.has(l) || references.has(l))) {
-        const ordered = [...cluster].sort((a, b) => a.rect[0] - b.rect[0]);
-        let joined = "";
-        if (ordered.every(l => Array.isArray(l.glyphBoxes) && l.glyphBoxes.length)) {
-          joined = ordered.flatMap(l => l.glyphBoxes)
-            .filter(g => String(g[0] ?? "").trim())
-            .sort((a, b) => ((a[1] + a[3]) - (b[1] + b[3])) / 2)
-            .map(g => String(g[0]).trim()).join("");
-        }
-        if (!/^\(\d+[a-z]?\)$/i.test(joined)) {
-          joined = ordered.map(l => FulltextText.plain(l.text).trim()).join("").replace(/\s+/g, "");
-          if (!/^\(\d+[a-z]?\)$/i.test(joined) && ordered.length === 2) {
-            const p0 = FulltextText.plain(ordered[0].text).replace(/\s+/g, "");
-            const p1 = FulltextText.plain(ordered[1].text).replace(/\s+/g, "");
-            if (p0 === "()" && /^\d+[a-z]?$/i.test(p1) &&
-                ordered[1].rect[0] >= ordered[0].rect[0] && ordered[1].rect[2] <= ordered[0].rect[2]) {
-              joined = `(${p1})`;
-            }
-          }
-        }
-        if (/^\(\d+[a-z]?\)$/i.test(joined)) {
-          const box = ordered.map(l => l.rect).reduce(union);
-          for (const l of ordered) { l.equation = true; eqMatched.add(l); }
-          equationNumbers.push({ rect: box, size: first.size, text: joined });
-        }
+  // An electron is not an element. For a half reaction, accept it as a
+  // separate term exactly once, verify every chemical species, and require
+  // an element common to both sides. Do not infer charges or balance it.
+  function electronTransfer(expr) {
+    const sides=expr.replace(/\s/g,"").split(/[→⇌↔]/u);
+    if(sides.length!==2 || !/<sup>\d{0,2}[+−-]<\/sup>/u.test(expr))return false;
+    const atoms=[new Set(),new Set()];
+    let electrons=0;
+    for(const [i,side] of sides.entries())for(const term of side.split(/\+(?!<\/sup>)/u)){
+      if(/^\d{0,3}e(?:<sup>[−-]<\/sup>)?$/u.test(term)){electrons++;continue;}
+      const species=term.replace(/\((?:aq|s|l|g)\)$/,"").replace(/<sup>\d{0,2}[+−-]<\/sup>$/u,"")
+        .replace(/<sub>(\d{1,3})<\/sub>/g,"$1");
+      if(!/^\d{0,3}(?:[A-Z][a-z]?\d{0,3})+$/.test(species))return false;
+      for(const atom of species.match(/[A-Z][a-z]?/g)) {
+        if(!FulltextText.isElementSymbol(atom))return false;
+        atoms[i].add(atom);
       }
     }
+    return electrons===1 && Array.from(atoms[0]).some(v=>atoms[1].has(v));
+  }
+
+  // A two-word label and its final stop may resemble prose. Require a
+  // separate, aligned equation number and a complete chemical expression.
+  // This is only for grouping. Leave the label and its glyphs unmodified.
+  function numberedReaction(line,number) {
+    const em=line.size;
+    if(!line.glyphBoxes?.length || line.ocr || line.rotation || line.identifier || line.tableCell ||
+        (number.lines || [number]).some(l=>l.ocr || l.rotation || !l.glyphBoxes?.length) ||
+        !(em>0) || number.rect[0]-line.rect[2]<.35*em ||
+        Math.abs(line.rect[1]+line.rect[3]-number.rect[1]-number.rect[3])>1.5*em)return false;
+    const label=line.text.match(/^\s*[A-Za-z]{2,18}(?:[ -][A-Za-z]{2,18})?\s*[:：]\s*([^:：\n]{1,380})\.\s*$/u);
+    if(!label || !/[→⇌↔]/u.test(label[1]))return false;
+    const expr=FulltextText.explicitIndices(label[1].trim());
+    if(!FulltextText.isChemicalReaction(expr) && !electronTransfer(expr))return false;
+    const parts=FulltextText.formulaParts(expr);
+    return parts.length===1 && !!parts[0].math;
+  }
+
+  // At a column or page boundary the first paragraph may be a continuation
+  // with no visible list marker. A numbered outdent followed by an equally
+  // indented body and the next consecutive marker is independent evidence
+  // of a list, even when the layout detector supplies no paragraph box.
+  function numberedOutdent(lines,i,cells,references) {
+    const row=lines[i],last=lines[i-1],size=row.size,x=row.rect[0];
+    const prefix=/^([1-9]\d?)\.\s+(?=[A-Z])/u;
+    const num=prefix.exec(FulltextText.plain(row.text).trim());
+    if(!num || !last || !(size>0) || last.rect[0]-x<.6*size || last.rect[0]-x>3*size)return false;
+    const eligible=l=>!l.identifier && !l.equation && !cells.has(l) && !references.has(l) &&
+      Math.abs(l.size-size)<=.15*size;
+    if(!eligible(last) || !eligible(row))return false;
+    const prose=l=>(l.text.match(/[A-Za-z]{3,}/gu)||[]).length>=2;
+    if(!prose(row))return false;
+    for(let j=i+1;j<lines.length && j<=i+18;j++){
+      const line=lines[j],prev=lines[j-1],offset=line.rect[0]-x;
+      if(!eligible(line) || line.rect[1]<prev.rect[1]+size*.45 || line.rect[1]>prev.rect[3]+size*1.4)return false;
+      const next=prefix.exec(FulltextText.plain(line.text).trim());
+      if(next)return j>i+1 && Number(next[1])===Number(num[1])+1 && Math.abs(offset)<.45*size && prose(line);
+      if(Math.abs(line.rect[0]-last.rect[0])>.42*size)return false;
+    }
+    return false;
+  }
+
+  function groupsForPage(lines, width, height, references, regions, sideways=false, ink) {
+    const cells = tableCells(lines, width, regions);
+    if(!sideways)FulltextReading.symbolTable(lines,regions,cells,references,ink?.marks);
+    if(sideways)FulltextReading.sidewaysKeys(lines,cells);
+    // Stacked scripts can form several aligned "columns". Only a verified
+    // frame AND tag can overrule that heuristic. A ruled or detected table,
+    // a bibliography and a symbol catalogue always retain ownership.
+    for(const l of cells)if(l.frameEquation && !l.ruledCell && !l.nomenclature &&
+        !l.identifier && !references.has(l) && l.ai?.role!=="table" &&
+        !regions?.some(r=>r.role==="table" && r.rect && r.rect[0]<l.rect[2] &&
+          r.rect[1]<l.rect[3] && r.rect[2]>l.rect[0] && r.rect[3]>l.rect[1]))cells.delete(l);
+    for (const line of lines) line.tableCell = cells.has(line);
+    FulltextReading.joinStacks(lines,cells,references);
+    const manuscript=!sideways && FulltextParagraphs.manuscript(lines,width,cells,references,regions,ink?.rules);
+    if(manuscript)FulltextReading.manuscriptRows(lines,manuscript);
+    lines=inlineBoundaries(FulltextReading.inlineRows(lines,cells,references),cells,references);
+    const equationNumbers = FulltextText.displayTags(lines,width,
+      l=>cells.has(l) || references.has(l) || l.identifier || l.nomenclatureDef).map(number=>{
+        for(const l of number.lines)l.equation=true;
+        return number.lines.length===1 ? number.lines[0] : number;
+      });
     const twoColProse = lines.some(l => !l.equation && !l.identifier && l.rect[2] <= width * 0.52 && l.rect[2] - l.rect[0] >= width * 0.18) &&
       lines.some(l => !l.equation && !l.identifier && l.rect[0] >= width * 0.48 && l.rect[2] - l.rect[0] >= width * 0.18);
     const maxEqSpan = twoColProse ? width * 0.54 : width * 0.92;
@@ -2684,14 +3687,18 @@ var PDFLayout = (() => {
     // aligned with each equation number.
     const nonMathWords = pt => (pt.replace(/\b(?:arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|log|lg|ln|exp|lim|max|min|det|abs)\b/gi, " ")
       .match(/[A-Za-z]{3,}/g) || []).length;
+    const proseEnds=new Set(equationNumbers.length ? lines.filter(l=>
+      !l.mathExtOnly && !(l.mathFontRatio>=.25) && !/[=≤≥→⇌↔√∫∑]|<su[bp]>/u.test(l.text) &&
+      paragraphTail(l,lines,width,cells)) : []);
     for (const eqNum of equationNumbers) {
       const colMin = twoColProse && eqNum.rect[0] >= width * 0.55 ? width * 0.48 : 0;
       const isEqFragment = l => {
         const pt = FulltextText.plain(l.text).trim();
         const nw = nonMathWords(pt);
-        if (cells.has(l) || references.has(l) || l.proseTail || /\b(?:follows|where|equations?|following)\b/i.test(pt) ||
+        if (cells.has(l) || references.has(l) || proseEnds.has(l) || l.proseTail || /\b(?:follows|where|equations?|following)\b/i.test(pt) ||
             /^(?:therefore|accordingly|consequently|hence|thus|similarly|finally|then)\s*[,，:]?$/i.test(pt)) return false;
-        if (/\[\d+(?:[\s,–—−-]+\d+)*\]\s*\.?$/.test(pt) || (nw >= 2 && /\.\s*$/.test(pt) && !/[=≈≃≠≤≥∝]/.test(pt))) return false;
+        if (/\[\d+(?:[\s,–—−-]+\d+)*\]\s*\.?$/.test(pt))return false;
+        if (nw >= 2 && /\.\s*$/.test(pt) && !/[=≈≃≠≤≥∝]/.test(pt))return numberedReaction(l,eqNum);
         if (l.equation || l.mathExtOnly || l.mathFontRatio >= 0.25) return true;
         if (/[≜⇌→]/.test(pt) && /\([sgl]\)/.test(pt) &&
             /<sub>/.test(l.text) && !/[a-z]{4}/.test(pt))return true;
@@ -2729,7 +3736,26 @@ var PDFLayout = (() => {
       }
     }
     FulltextReading.resolveProse(lines,cells,references,equationNumbers);
+    for(const l of lines){
+      if(l.frameEquation || l.visionFormula?.physical && !cells.has(l) && !references.has(l)){
+        l.equation=true;
+        l.proseTail=false;
+      }else if(l.inlineFlank && !cells.has(l) && !references.has(l)){
+        l.equation=false;
+        l.proseTail=true;
+      }
+    }
+    for(const [i,l] of lines.entries()){
+      if(!/^(?:and|or)$/i.test(l.text) || !l.equation || l.identifier || cells.has(l) || references.has(l))continue;
+      const prev=lines[i-1],next=lines[i+1];
+      if (equationNumbers.includes(prev) && next?.equation && /[=≈]/.test(next.text) &&
+          Math.abs(l.rect[0]-next.rect[0])<l.size && l.rect[1]>prev.rect[3] &&
+          next.rect[1]>l.rect[3] && next.rect[1]-l.rect[3]<l.size*2 && !l.ocr) {
+        l.equation=false;l.proseTail=true;l.noExpand=true;
+      }
+    }
     const keywords=FulltextReading.keywordRows(lines,width,cells,references);
+    const tails=FulltextReading.listContinuations(lines,cells,references);
     // A tall inline radical can reach into the previous line. Check the
     // bottom edges as well as the top edges before treating it as a shadow.
     function advancesBelow(upper, lower) {
@@ -2741,8 +3767,16 @@ var PDFLayout = (() => {
     }
     const groups = [];
     let current;
+    const decimalValues=new Set();
     function isHeading(line) {
+      if(line.scanHeading)return true;
+      if(decimalValues.has(line))return false;
       const text = FulltextText.plain(line.text).trim();
+      // A short numbered subsection followed by a much wider first
+      // line has its own baseline. It is not text wrapped around a figure.
+      if(/^\d{1,2}(?:\.\d{1,2}){1,4}\.\s+[A-Z][^.:;!?]{2,75}$/.test(text) &&
+          !/^\d+(?:\.\d+)+\.\s+(?:[kMG]?Hz|[kM]?eV|[Kk]|[μnmc]?m|MPa|dB)\b/.test(text) &&
+          !/\b(?:has|is|was|were|are|have|can|will)\b/.test(text) && !line.runIn)return true;
       return text.length < 110 && (FulltextText.isReferencesHeading(text) ||
         /^(?:(?:\d+(?:\.\d+)*|[IVX]+)\.?\s+)?[A-Z][A-Z\s,&–-]{3,}$/.test(text) ||
         /^(?:\d+(?:\.\d+)*\.?\s+)?(?:abstract|introduction|results(?: and discussion)?|discussion|conclusions?|experimental(?: section)?|materials and methods|acknowledg(?:e)?ments?|author information|notes|data availability)$/i.test(text));
@@ -2760,21 +3794,53 @@ var PDFLayout = (() => {
       const prev = current?.lines[current.lines.length - 1];
       const [x, y, right] = line.rect;
       const size = line.size;
+      // A hanging keyword list may start the last word directly under
+      // the first term, several em to the right of its printed label.
+      if(prev && !line.identifier && !prev.identifier && !line.equation && !prev.equation &&
+        !cells.has(line) && !cells.has(prev) && !references.has(line) && !references.has(prev) &&
+        /^key\s*words?\s*[:：]?\s+.{9,}[,;]$/i.test(current.text) &&
+        /^[a-z][a-z-]{2,}(?: [a-z-]{2,}){0,3}[.]?$/.test(line.text) &&
+        x>=prev.rect[0]+2*size && x<=prev.rect[0]+9*size && right<=prev.rect[2] &&
+        y>=prev.rect[1]+size*.58 && y<=prev.rect[3]+size*.65 && Math.abs(prev.size-size)<size*.18){
+        current.text+=" "+line.text;current.lines.push(line);current.rect=union(current.rect,line.rect);
+        continue;
+      }
       const prevPlain = prev ? FulltextText.plain(current.text).trim() : "";
       const nextPlain = FulltextText.plain(line.text).trim();
       const prevNoSup = prev ? FulltextText.plain(prev.text.replace(/<sup>[\d,\s–—−[\]-]+<\/sup>\s*$/gu, "")).trim() : "";
-      const prevEndsSentence = /[.!?。！？:][”"'’）)\]]*$/.test(
+      const unitWrap=prev && !prev.equation && !line.equation && !references.has(prev) && !references.has(line) &&
+        !cells.has(prev) && !cells.has(line) && !prev.paragraphEnd && !prev.bold && !line.bold &&
+        /\b(?:wt|vol|at)\.\s*$/i.test(prevNoSup) && /^%(?:\s+\p{Ll}|[)）.,;:]|$)/u.test(nextPlain) &&
+        Math.abs(x-prev.rect[0])<size*2.8 && Math.abs(prev.size-size)<size*.08 &&
+        y>prev.rect[1]+size*.65 && y<prev.rect[3]+size*.68;
+      const prevEndsSentence = !unitWrap && /[.!?。！？:][”"'’）)\]]*$/.test(
         prevNoSup.replace(/(?:\s*\[\d+(?:[\s,–—−-]+\d+)*\])+\s*$/u, "")
       );
       const sameLeftMargin = current ? Math.abs(x - current.rect[0]) <= size * 0.65 : false;
+      // A full stop after the last decimal digit can look just like a
+      // subsection number. Check the preceding operator or range,
+      // and exclude leading-zero measurements in continuous prose.
+      if(prev && sameLeftMargin && !prev.equation && !prevEndsSentence && !line.bold &&
+         !line.printBold && line.ai?.role!=="paragraph_title" &&
+         (/[=≈<>≤≥]\s*$/.test(prevPlain) || /\d(?:\.\d+)?\s+(?:to|and)\s*$/i.test(prevPlain) ||
+           /^0\.\d+\./.test(nextPlain)) && /^\d+\.\d+\.\s+[A-Z]/.test(nextPlain) &&
+         y>prev.rect[1] && y-prev.rect[3]<size*.7)
+        decimalValues.add(line);
       // Hanging list markers often make PDF.js end the paragraph after
       // its first line, even in the middle of a hyphenated word.
+      const mixture=prev && /^\(((?:[A-Z][a-z]?,\s*){1,9}[A-Z][a-z]?)\)\s+[a-z]{3}/.exec(nextPlain);
       const chemicalLead=prev && /\b(?:of|and|with|using)$/.test(prevPlain) &&
-        /^(?:[A-Z][a-z]?<sub>[^<]{1,7}<\/sub>){1,4}[A-Z]/.test(line.text);
+        (/^(?:[A-Z][a-z]?<sub>[^<]{1,7}<\/sub>){1,4}[A-Z]/.test(line.text) ||
+         mixture && mixture[1].split(/,\s*/).every(FulltextText.isElementSymbol) ||
+         /^(?:[A-Z][a-z]?){2,8}(?=\s+[a-z]{2})/.test(nextPlain) &&
+         nextPlain.split(/\s/,1)[0].match(/[A-Z][a-z]?/g).every(atom=>FulltextText.isElementSymbol(atom)));
+      const pairedValues=prev?.paragraphEnd && /(?:^|\s)\d+(?:\.\d+)?\s+(?:and|or|to)$/.test(prevPlain) &&
+        /^\d+(?:\.\d+)?\s*(?:°C|K|[μmn]?m|[MkG]?Hz|[MG]?Pa|[km]?V|[mk]?s|%)(?=$|[\s.,;)])/.test(nextPlain);
       const numberedPoint=prev?.paragraphEnd && !prevEndsSentence && !prev.bold && !line.bold &&
         /^\d{1,2}\.\s+\p{Lu}/u.test(prevPlain) && (prevPlain.match(/[a-z]{3,}/g)||[]).length>=5 &&
-        (/^[a-z]{2,}\b/.test(nextPlain) || chemicalLead) && x-prev.rect[0]>size*.75 &&
-        Math.abs(right-prev.rect[2])<size && y-prev.rect[3]<size*.6 && prev.rect[2]-prev.rect[0]>width*.25;
+        (/^[a-z]{2,}\b/.test(nextPlain) || chemicalLead || pairedValues) && x-prev.rect[0]>size*.75 &&
+        (Math.abs(right-prev.rect[2])<size || pairedValues && right<=prev.rect[2]+size &&
+          right-x>size*9) && y-prev.rect[3]<size*.6 && prev.rect[2]-prev.rect[0]>width*.25;
       const hanging = prev?.paragraphEnd && (listMarker.test(prevPlain) || numberedPoint) &&
         (current.lines.length === 1 ? x > prev.rect[0] && x - prev.rect[0] <= size * 3 :
           Math.abs(x - prev.rect[0]) <= size * .65) && !listMarker.test(nextPlain) &&
@@ -2782,15 +3848,39 @@ var PDFLayout = (() => {
           /\b(?:to|from|of|and)$/.test(prevPlain) && /^[∼≈~±]?\d/.test(nextPlain));
       const hyphenSplit = prev?.paragraphEnd && (prev.dehyphenate || /[a-z]{2,}[-‐\u00ad]$/i.test(prevPlain)) &&
         /^[a-z]/.test(nextPlain) && Math.abs(x - prev.rect[0]) <= size * 3;
-      const soft = FulltextReading.softBreak(current,line,lines[index+1]);
-      const midSentenceContinue = prev && prev.paragraphEnd && !prevEndsSentence && (sameLeftMargin || hanging || hyphenSplit) &&
+      const firstLineIndentContinue = current?.lines.length === 1 && prev && !prevEndsSentence &&
+        !isHeading(prev) && !isHeading(line) && !listMarker.test(prevPlain) && !listMarker.test(nextPlain) &&
+        prev.rect[0] - x >= size * 0.65 && prev.rect[0] - x <= size * 3.5 &&
+        Math.abs(prev.rect[2] - right) <= size * 3.5 && (right - x >= width * 0.25) &&
+        y - prev.rect[3] <= size * 0.85 && Math.abs(prev.size - size) < size * 0.1;
+      const soft = tails.has(line) || FulltextReading.softBreak(current,line,lines[index+1]);
+      const midSentenceContinue = prev && prev.paragraphEnd && !prevEndsSentence && (sameLeftMargin || hanging || hyphenSplit || firstLineIndentContinue) &&
         y - prev.rect[3] <= size * 0.85;
       const curCenter = (x + right) / 2;
       const prevCenter = prev ? (prev.rect[0] + prev.rect[2]) / 2 : 0;
       const sameCenter = prev && Math.abs(curCenter - prevCenter) <= Math.max(size * 1.8, width * 0.03);
       const isTitleRun = prev && !prevEndsSentence && (size >= 11 || prev.bold) && sameCenter &&
         !/^(?:abstract|keywords?|introduction|references|bibliography|table\s+\d|fig(?:ure)?\.?\s+\d)/i.test(nextPlain);
-      const headingContinue = prev && isHeading(prev) && isHeading(line) && current.lines.length < 2 &&
+      // A section title may wrap as a short second line in the
+      // original bold subset, or lead directly into a normal paragraph
+      // after a hanging indent. Keep the latter's body in the same run.
+      const numberedLead=prev && current.lines.length===1 && !prevEndsSentence &&
+        /^\d{1,2}(?:\.\d{1,2}){1,4}\.\s+[A-Z]/.test(prevPlain) && isHeading(prev) &&
+        Math.abs(prev.size-size)<size*.1 && y-prev.rect[3]<size*.7;
+      const runInTail=numberedLead && !prev.paragraphEnd && prev.rect[0]-x>size*.54 &&
+        prev.rect[0]-x<size*2.65 && Math.abs(right-prev.rect[2])<size &&
+        (/[-‐]$/.test(prevPlain) && /^[a-z]{1,15}\.\s+/.test(nextPlain) ||
+         /^\p{Lu}[\p{L}‐‑–−-]*(?:\s+\p{Lu}[\p{L}‐‑–−-]*){0,3}\.\s+/u.test(nextPlain));
+      const printedTail=numberedLead && prev.printBold && line.printBold &&
+        /^[A-Z][\p{L} -]{1,45}$/u.test(nextPlain) && right-x<(prev.rect[2]-prev.rect[0])*.8;
+      const hangingTitle=prev && current.lines.length===1 && !prevEndsSentence && prev.paragraphEnd &&
+        !references.has(prev) && !cells.has(prev) && FulltextParagraphs.hangingTitle(prev,line,lines[index+1]);
+      const continuedSection=hangingTitle || runInTail || numberedLead && sameLeftMargin &&
+        (printedTail || /^[a-z]{2,}/.test(nextPlain) && !/[.?!;:]$/.test(nextPlain)) &&
+        (line.paragraphEnd || !lines[index+1] || lines[index+1].rect[1]-line.rect[3]>size*.85) &&
+        (printedTail || prev.ai && line.ai===prev.ai || prev.italic && line.italic || prev.bold && line.bold ||
+          lines[index+1] && lines[index+1].rect[1]-line.rect[3]>size*1.2);
+      const headingContinue = continuedSection || prev && isHeading(prev) && isHeading(line) && current.lines.length < 2 &&
         !prevEndsSentence && !/^(?:\d+(?:\.\d+)*\.?\s|[IVX]+\.\s|abstract|references|bibliography)/i.test(nextPlain) &&
         (sameCenter || Math.abs(x - prev.rect[0]) <= Math.max(size * 3.5, (right - x) * 0.12));
       const measurementList = prev && sameLeftMargin && /[,;](?:\s+(?:and|or))?$/i.test(prevPlain) &&
@@ -2806,10 +3896,19 @@ var PDFLayout = (() => {
           !lines.some(o=>o!==line && o.rect[0]<prev.rect[2] && o.rect[2]>prev.rect[0] &&
             Math.abs(o.rect[1]+o.rect[3]-y-line.rect[3])<size*.85));
       const captionWrap=current?.lines.length===1 && !cells.has(prev) && !cells.has(line) &&
-        (numberedTail || hangingCaption(prev,line,lines));
-      const inSentence=soft || captionWrap || prev && !prevEndsSentence && sameLeftMargin &&
-        (measurementList || line.proseTail || prev.proseTail || /^\([A-Za-z](?:<sub>[^<]+<\/sub>)?\)/.test(line.text) ||
-          /^\([a-z]\)\s+/i.test(nextPlain) && /(?:[,;]|\band|\bor)$/i.test(prevPlain));
+        (line.ruledCaption || numberedTail || hangingCaption(prev,line,lines));
+      // A material designation can wrap at its opening parenthesis.
+      // "Fe)" there closes an element name, not a new list item.
+      const elementTail=/[A-Za-z0-9]\($/.test(prevPlain) && /^([A-Z][a-z]?)\)/.exec(nextPlain);
+      const inSentence=unitWrap || soft || captionWrap || prev && !prevEndsSentence && sameLeftMargin &&
+        (elementTail && FulltextText.isElementSymbol(elementTail[1]) ||
+          // A numbered cross-reference at a line start can resemble
+          // the next conclusion. Require its noun on the preceding row.
+          /\b(?:reactions?|eqs?\.?|equations?|formulas?|expressions?|relations?|figs?\.?|figures?|schemes?)$/i.test(prevPlain) &&
+            /^\(\d{1,4}[a-z]?\)(?:[.,;:]|\s+(?:and|or|to|through|[a-z]{2,})\b)/.test(nextPlain) ||
+          measurementList || line.proseTail || prev.proseTail || /^\([A-Za-z](?:<sub>[^<]+<\/sub>)?\)/.test(line.text) ||
+          /^\([a-z]\)\s+/i.test(nextPlain) && /(?:[,;]|\band|\bor)$/i.test(prevPlain) ||
+          /^\(\d{1,2}\)\s+/.test(nextPlain) && (/(?:[,;:]|\band|\bor|\bof|\bincluding|\bnamely)$/i.test(prevPlain) || /\(1\)/.test(current?.text || "") && /\(2\)/.test(current?.text || "")));
       const baseLeft = current
         ? (current.lines.length >= 2 ? Math.min(...current.lines.slice(1).map(l => l.rect[0])) : current.lines[0].rect[0])
         : x;
@@ -2830,7 +3929,23 @@ var PDFLayout = (() => {
       const composition = current && sameLeftMargin &&
         /(?:\(|\b)(?:wt|at|vol)\.?\s*%\)?\s*[:=]?$/i.test(prevPlain) &&
         /^\d+(?:\.\d+)?\s*[A-Z][a-z]?\s*(?:[,;]|and\b)/.test(nextPlain);
-      const runInHeading = current && !composition && !measurementList && !FulltextReading.startsMeasurement(nextPlain) &&
+      // Preserve the next item even if the previous paragraph ended
+      // without a PDF.js paragraph marker at a hanging indentation.
+      // Some journals omit the dot after a number in a hanging
+      // conclusion. Require consecutive items and the same measured inset;
+      // a number or a quantity in a paragraph alone is never a new item.
+      const point=prevEndsSentence && current?.lines.length>=2 &&
+        /^(\d{1,2})\s+(?=[A-Z])/.exec(nextPlain);
+      const priorPoint=point && /^(\d{1,2})\s+(?=[A-Z])/.exec(FulltextText.plain(current.lines[0].text));
+      const plainItem=priorPoint && +point[1]===+priorPoint[1]+1 &&
+        !FulltextReading.startsMeasurement(nextPlain,true) && Math.abs(current.lines[0].rect[0]-x)<.42*size &&
+        current.lines.slice(1).every(l=>l.rect[0]>x+.48*size && l.rect[0]<x+2.8*size);
+      const nextItem=plainItem || prevEndsSentence && /^\d{1,2}\.\s+[A-Z]/.test(nextPlain) &&
+        (numberedOutdent(lines,index,cells,references) ||
+         line.ocr && prev.ocr && prev.rect[0]-x>size*.6 && prev.rect[0]-x<size*2.5 ||
+         /^\d{1,2}\.\s+[A-Z]/.test(prevPlain) && parseInt(nextPlain,10)===parseInt(prevPlain,10)+1 &&
+         Math.abs(current.lines[0].rect[0]-x)<size*.65);
+      const runInHeading = nextItem || current && !decimalValues.has(line) && !composition && !measurementList && !FulltextReading.startsMeasurement(nextPlain) &&
         /^(?:\d+(?:\.\d+)+\.?)\s+[A-Z]/.test(nextPlain);
       const subChainScale = prev && !prevEndsSentence && (sameLeftMargin || hanging) && !isCaptionStart && !isTitleRun && !headingContinue &&
         (line.proseTail || prev.proseTail || /^<sub>/.test(line.text) ||
@@ -2841,21 +3956,51 @@ var PDFLayout = (() => {
       // Confirm a normal baseline advance on the common prose margin.
       const raisedContinuation = !prevEndsSentence && sameLeftMargin && advancesBelow(prev, line) &&
         /^[a-z]{2,}\b/.test(nextPlain);
-      const fits = prev && !keywords.has(prev) && !keywords.has(line) && !FulltextReading.noticeStart(prev,line) &&
+      const titleJoin=prev && line.titlePredecessor===prev;
+      const scanJoin=prev?.ocr && line.ocr && line.scanWrap && !prev.scanHeading && !line.scanHeading &&
+        !cells.has(prev) && !cells.has(line) && !references.has(prev) && !references.has(line) &&
+        !prev.equation && !line.equation && y>=prev.rect[1]+size*.35 && y<=prev.rect[3]+size*.85;
+      // Two aligned bullets introduce separate list items even when a
+      // materials list separates the entries with commas. A lone dash,
+      // a negative value, or a continuation of one item is not a list.
+      const bullet=nextPlain.match(/^([-–—•●▪])\s+(?=[A-Za-z])/u)?.[1];
+      const prior=current?.lines[0];
+      const footnoteMarker=/^<sup>\(?([a-z]|[*†‡]{1,3})\)?<\/sup>\s*(?=\p{Lu}|\d)/u;
+      const footnoteBreak=!!(prev && footnoteMarker.test(line.text.trim()) &&
+        (prevEndsSentence || prior && footnoteMarker.test(prior.text.trim())));
+      const itemBreak=footnoteBreak || bullet && prior && !prev.equation && !line.equation &&
+        !cells.has(prior) && !cells.has(line) && !references.has(prior) && !references.has(line) &&
+        Math.abs(x-prior.rect[0])<size*.52 && Math.abs(size-prior.size)<size*.1 &&
+        prior.text.trimStart().startsWith(bullet+" ") &&
+        [prior.text,nextPlain].every(s=>/[A-Za-z]{3}/.test(FulltextText.plain(s)));
+      const looseLeading=prev && manuscript && manuscript.continues(prev,line);
+      const measuredTail=looseLeading && /\([+−-]?\d+(?:\.\d+)?$/.test(prevPlain) &&
+        /^[A-Za-z]\)\s+\p{Ll}/u.test(nextPlain) && FulltextReading.startsMeasurement("1 "+nextPlain,true);
+      const compatible = prev && !line.scanStart && !prev.scanStop &&
+        !itemBreak && !keywords.has(prev) && !keywords.has(line) && !FulltextReading.noticeStart(prev,line) &&
+        !(typeof FulltextVerification!=="undefined" && FulltextVerification.sectionBreak?.(current,line)) &&
         !prev.noExpand && !line.noExpand && (line.titleContinuation || headingContinue || (!isHeading(prev) && !isHeading(line))) &&
-        (!prev.paragraphEnd || midSentenceContinue || isTitleRun || headingContinue || inSentence) &&
-        !newParaIndent && !shortEndingLine && !runInHeading &&
-        !(prev.ai && line.ai && !inSentence && FulltextAI.boundary(prev,line)) &&
+        (titleJoin || !newParaIndent && !shortEndingLine) && !runInHeading &&
         !(prev.paragraphEnd && /^(?:S\s+)?Supporting Information$/i.test(prevPlain)) &&
-        (!listMarker.test(nextPlain)||inSentence) && !dateMetaRE.test(prevPlain) && !dateMetaRE.test(nextPlain) &&
+        (!listMarker.test(nextPlain)||inSentence||measuredTail) && !dateMetaRE.test(prevPlain) && !dateMetaRE.test(nextPlain) &&
         (prev.bold === line.bold || soft || prev.leadStyle?.role==="lead" && !prevEndsSentence) &&
         prev.equation === line.equation &&
         !prev.identifier && !line.identifier &&
         references.has(prev) === references.has(line) && cells.has(prev) === cells.has(line) &&
-        (subChainScale ? (size / prev.size > 0.62 && size / prev.size < 1.62) : (size / prev.size > 0.83 && size / prev.size < 1.2)) &&
-        (raisedContinuation || y >= prev.rect[1] + size * 0.35) && y <= prev.rect[3] + Math.max(size, prev.size) * 1.05 &&
+        (subChainScale || scanJoin ? (size / prev.size > 0.62 && size / prev.size < 1.62) : (size / prev.size > 0.83 && size / prev.size < 1.2)) &&
+        (raisedContinuation || y >= prev.rect[1] + size * 0.35) && (looseLeading || y <= prev.rect[3] + Math.max(size, prev.size) * 1.05) &&
         x < prev.rect[2] && right > prev.rect[0] &&
-        (isTitleRun || headingContinue || captionWrap || Math.abs(x - prev.rect[0]) <= Math.max(size * 3.5, (right - x) * 0.12));
+        (titleJoin || scanJoin || isTitleRun || headingContinue || captionWrap || Math.abs(x - prev.rect[0]) <= Math.max(size * 3.5, (right - x) * 0.12));
+      const decision = compatible && FulltextParagraphs.lineBoundary(prev,line,{
+        native:!prev.paragraphEnd || midSentenceContinue || isTitleRun || headingContinue,
+        explicit:inSentence || titleJoin || scanJoin || looseLeading || continuedSection && !prev.paragraphEnd,
+        modelBreak:prev.ai && line.ai && !inSentence && !titleJoin && !continuedSection && FulltextAI.boundary(prev,line),
+        complete:prevEndsSentence,indent:newParaIndent,short:shortEndingLine,firstLineIndent:!!firstLineIndentContinue});
+      const sameNomGroup=!!(prev?.nomenclatureGroup && line.nomenclatureGroup===prev.nomenclatureGroup);
+      const diffNomGroup=!!((prev?.nomenclatureGroup || line.nomenclatureGroup) && !sameNomGroup);
+      const fits=sameNomGroup ? true : (diffNomGroup ? false : decision?.join);
+      if(decision)line.paragraphJoin=decision;
+      else if(line.paragraphJoin)delete line.paragraphJoin;
       // A wrapping abstract can run beside a figure and then underneath it.
       // Its bounding rectangle includes the figure. Keep both text regions
       // linked for translation, but give them independent drawing bounds.
@@ -2864,9 +4009,17 @@ var PDFLayout = (() => {
       const besideRight = right < prev?.rect[2] - jump && lines.some(other => other !== line &&
         other.rect[0] >= right - size && other.rect[0] < prev.rect[2] + size &&
         other.rect[1] < line.rect[3] && other.rect[3] > line.rect[1]);
-      const stepped = fits && !line.titleContinuation && (right > current.rect[2] + jump || besideRight ||
-        (right < prev.rect[2] - jump && !line.paragraphEnd && next && next.rect[2] < prev.rect[2] - jump &&
-          Math.abs(next.rect[0] - x) < size * 2 && next.rect[1] > y && next.rect[1] < y + size * 2));
+      // A short final line followed by a copyright, keywords or a
+      // heading is not evidence of a cut-out in the paragraph. Keep
+      // actual neighbours to the right as independent obstacles.
+      const narrowRun=prev && right < prev.rect[2] - jump && !line.paragraphEnd &&
+        next && next.rect[2] < prev.rect[2] - jump &&
+        Math.abs(next.rect[0] - x) < size * 2 && next.rect[1] > y && next.rect[1] < y + size * 2 &&
+        !next.identifier && !next.equation && !cells.has(next) && !references.has(next) &&
+        !keywords.has(next) && !isHeading(next) &&
+        !/^(?:©|copyright\b|key\s*words?\s*[:—–-])/i.test(FulltextText.plain(next.text).trim());
+      const stepped = !sameNomGroup && fits && !titleJoin && !scanJoin && !line.titleContinuation && !line.ruledCaption &&
+        (right > current.rect[2] + jump || besideRight || narrowRun);
       if (!fits || stepped) {
         const preceding = current;
         current = { text: line.text, rect: [...line.rect], lines: [line] };
@@ -2885,10 +4038,10 @@ var PDFLayout = (() => {
           !prev.equation && !cells.has(prev) && !references.has(prev) && sameLeftMargin &&
           Math.abs(prev.size-size)<size*.12 && y>prev.rect[1]+size*.6 && y-prev.rect[3]<size &&
           (/^[a-z]/.test(nextPlain) || /(?:,|\b(?:and|of|with|for|in|to|the))$/.test(prevPlain));
-        if ((stepped && !completeLabel) || afterFormula || abstractTail || (prev?.runIn && y>prev.rect[1] && y-prev.rect[3]<size &&
+        if (!diffNomGroup && ((stepped && !completeLabel) || afterFormula || abstractTail || (prev?.runIn && y>prev.rect[1] && y-prev.rect[3]<size &&
             x < prev.rect[0] && Math.abs(right-prev.rect[2])<size*1.5) ||
             (prev && line.noExpand && /[a-z]{3}[-‐]$/.test(prevPlain) && (line.endOfWord || /^[a-z]{3,}$/.test(nextPlain)) &&
-              sameLeftMargin && y>prev.rect[1] && y-prev.rect[3]<size*(line.endOfWord?1.5:1))) {
+              sameLeftMargin && y>prev.rect[1] && y-prev.rect[3]<size*(line.endOfWord?1.5:1)))) {
           current.wrapFrom = preceding.lines.at(-1);
           if ((prev.runIn || line.noExpand) && /[a-z][-‐]$/.test(prevPlain) && /^[a-z]/.test(nextPlain))prev.dehyphenate=true;
         }
@@ -2898,19 +4051,29 @@ var PDFLayout = (() => {
         // A producer's discretionary-hyphen flag is also set on minus
         // signs and sample codes. Preserve the sign before a wrapped digit.
         const numericRange=/[–−‐-]$/.test(prevPlain) && /^\d/.test(nextPlain);
+        const dash=prev.wrapAtom ? undefined : FulltextText.wrappedDash(prev.text,line.text);
+        // A single-letter prefix could be a sample code. Only remove
+        // its line-final hyphen when the next row also prints the same
+        // complete word and following noun without a break.
+        const initial=/(?:^|\s)([a-z])[-‐]$/.exec(prevPlain);
+        const tail=initial && /^([a-z]{5,} [a-z]{4,})\b/.exec(nextPlain);
+        const attested=tail && (" "+nextPlain+" ").includes(" "+initial[1]+tail[1]+" ");
         const stripHyphen = prev.wrapAtom || (!numericRange && prev.dehyphenate && /[-‐\u00ad]$/.test(prevPlain) &&
           !FulltextText.chemicalDash(prev.text,line.text)) ||
+          attested ||
           (/[a-z]{2,}[-‐\u00ad]$/.test(prevPlain) && /^[a-z]/.test(nextPlain) && !compoundPrefixRE.test(prevPlain));
         const noSpace = numericRange || line.joinsURL || captionWrap && /[–−]$/.test(prevPlain) ||
           /[A-Za-z0-9][-‐/∕]$/.test(prevPlain) || line.continuesCompound ||
           prev.proseTail && /<\/sub>$/.test(prev.text) && /^[A-Z][a-z]?<sub>\d/.test(line.text);
-        current.text = (stripHyphen
+        current.text = (dash!==undefined ? current.text+dash : stripHyphen
           ? FulltextText.slice(current.text, 0, FulltextText.length(current.text) - 1)
           : current.text + (noSpace ? "" : " ")) + line.text;
         current.rect = union(current.rect, line.rect);
         current.lines.push(line);
       }
     }
+    if(typeof FulltextVerification!=="undefined")
+      FulltextVerification.recover(groups,cells,references,equationNumbers);
     // Some journals use a large symbol font with an unusually short ink
     // box for a square section marker. Limit just its layout obstacle to
     // the printed row. Leave the source glyph and its PDF box untouched.
@@ -2923,11 +4086,24 @@ var PDFLayout = (() => {
         Math.abs(g.lines[0].size-w)<.25*w && Math.abs((g.rect[1]+g.rect[3])/2-cy)<w*.25);
       if(title)marker.rect=[x,Math.min(cy-.57*w,title.rect[1]),r,Math.max(cy+.57*w,title.rect[3])];
     }
+    // Compare a candidate title to the local prose. Printed sizes vary
+    // substantially across journals, especially in single-column pages.
+    const bodySizes=groups.filter(g=>g.lines.length>=3 && !g.rotation && g.text.length>=95 &&
+        !/^(?:fig(?:ure)?\.?|table|scheme)\s*\d/i.test(g.text))
+      .flatMap(g=>g.lines.filter(l=>!l.bold && !l.identifier && !l.equation && !l.tableCell &&
+        !references.has(l) && l.ai?.role!=="doc_title" && l.ai?.role!=="paragraph_title" &&
+        /[a-z]{3}/.test(l.text)).map(l=>l.size));
+    const bodySize=bodySizes.length>=3 ? median(bodySizes) : 0;
     for (const block of groups) {
       const { lines, rect } = block;
       const size = block.size = median(lines.map(line => line.size));
       block.text=FulltextText.joinIndexFragments(FulltextText.componentPrimes(FulltextReading.repeatedIndex(block.text)));
+      block.text=FulltextText.joinMeasuredDecimals(block.text);
       if(lines[0].leadStyle)block.leadStyle={...lines[0].leadStyle};
+      else if(typeof FulltextVerification!=="undefined"){
+        const lead=FulltextVerification.runIn(block);
+        if(lead)block.leadStyle=lead;
+      }
       if(block.leadStyle?.bold && block.leadStyle.colon){
         const names=FulltextReading.printedContributors(lines,block.text);
         if(names.length>=2)block.leadStyle.credits=names;
@@ -2936,7 +4112,7 @@ var PDFLayout = (() => {
       if(block.leadStyle?.role==="caption")block.leadStyle.panels=lines.map(l=>l.panels||"").join("");
       block.bold = !block.leadStyle && lines.filter(l => l.bold).length >= lines.length / 2;
       block.italic = !block.leadStyle && lines.every(l => l.italic);
-      const titleStyle=FulltextReading.titleStyle(block);
+      const titleStyle=FulltextReading.titleStyle(block,bodySize);
       if(titleStyle)block.leadStyle=titleStyle;
       const leading = lines.slice(1).map((l, i) => (l.rect[1] - lines[i].rect[1]) / size);
       block.leading = leading.length ? bound(median(leading), 1.12, 1.52) : 1.12;
@@ -2945,6 +4121,8 @@ var PDFLayout = (() => {
       let bottom = Math.min(height, rect[3] + size * 0.30);
       for (const other of groups) {
         if (other === block) continue;
+        if (lines[0].nomenclatureGroup && other.lines?.every(l => l.nomenclature) &&
+            other.rect[2] <= lines[0].rect[0] + 0.5) continue;
         const b = other.rect;
         if (b[2] <= rect[0] || b[0] >= rect[2]) continue;
         // Font ascent/descent boxes can overlap between consecutive lines.
@@ -2962,6 +4140,21 @@ var PDFLayout = (() => {
       const left = badgeReserve && lines[1].rect[0] - rect[0] > inset * 0.8 ? lines[0].rect[0] : rect[0];
       if ((badgeReserve || paraIndent) && left === rect[0]) block.firstIndent = inset;
       block.box = [bound(left, 0, width), top, bound(rect[2] + 0.5, 0, width), bottom];
+      // Preserve exact hanging tab stop for bulleted list items (e.g., "-   The alloy...").
+      if (!lines[0].identifier && !lines[0].equation && !cells.has(lines[0]) && !references.has(lines[0]) &&
+          /^[-–—•●▪]\s+\S/u.test(FulltextText.plain(lines[0].text).trim()) &&
+          lines[0].glyphBoxes?.length >= 2 && /^[-–—•●▪]$/.test(lines[0].glyphBoxes[0][0])) {
+        const tab = Math.round((lines[0].glyphBoxes[1][1] - lines[0].glyphBoxes[0][1]) * 10) / 10;
+        if (tab >= size * 1.25 && tab <= size * 3.6) block.bulletTab = tab;
+      }
+      if(lines[0].nomenclatureGroup){
+        if(lines.length>1 && lines[0].rect[0]-rect[0]>1.5){
+          block.box[0]=bound(rect[0],0,width);
+          block.firstIndent=lines[0].rect[0]-rect[0];
+        }
+        if(lines[0].nomenclatureRight>0)
+          block.box[2]=Math.max(block.box[2],Math.min(width,lines[0].nomenclatureRight+.5));
+      }
       if(keywords.has(lines[0])){
         block.keywordRow=true;
         block.box[2]=Math.min(width,keywords.get(lines[0])+.5);
@@ -2969,6 +4162,30 @@ var PDFLayout = (() => {
     }
     for (const block of groups) {
       if (typeof FulltextReading!=="undefined") block.box[2]=FulltextReading.labelRight(block,groups,lines);
+      // Pillar 3: Expand single-line left-aligned numbered section headings (and bulleted
+      // single-line items with hanging tab stops) into unobstructed column whitespace via printBox.
+      if (block.lines.length === 1 && !block.rotation && !block.lines[0].identifier &&
+          !block.lines[0].tableCell && !block.lines[0].equation && !block.leadStyle?.centered &&
+          (block.bulletTab > 0 || /^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+\p{Lu}/u.test(FulltextText.plain(block.text).trim()))) {
+        const { rect, size } = block;
+        let colRight = block.box[2];
+        for (const other of groups) {
+          if (other === block || other.lines.length < 2 || Math.abs(other.rect[0] - rect[0]) > size * 1.5 ||
+              Math.abs(other.rect[1] - rect[1]) > height * 0.35 || !isLanguage(other.text)) continue;
+          colRight = Math.max(colRight, other.box[2]);
+        }
+        if (colRight > block.box[2] + size * 2) {
+          let safeRight = Math.min(width, colRight);
+          for (const other of groups) {
+            if (other === block || other.rect[1] >= block.box[3] || other.rect[3] <= block.box[1] ||
+                other.rect[0] < block.box[2] - 0.5) continue;
+            safeRight = Math.min(safeRight, other.rect[0] - size * 0.65);
+          }
+          if (safeRight > block.box[2] + size * 2) {
+            block.printBox = [block.box[0], block.box[1], safeRight, block.box[3]];
+          }
+        }
+      }
       if (block.lines.length !== 1 || !/[:：]$/.test(FulltextText.plain(block.text))) continue;
       const { rect, size } = block;
       block.beforeEquation = groups.some(other => other.lines.every(line => line.equation) &&
@@ -3043,7 +4260,8 @@ var PDFLayout = (() => {
     }
     const usable = deduped.filter(b => b.box[2] - b.box[0] > 2 && b.box[3] - b.box[1] > 2);
     for (const [i, block] of usable.entries()) {
-      if (block.wrapFrom && block.wrapFrom === usable[i - 1]?.lines.at(-1)) block.wrapContinuation = true;
+      if (block.wrapFrom && block.wrapFrom.recovered!=="material" &&
+          block.wrapFrom === usable[i - 1]?.lines.at(-1)) block.wrapContinuation = true;
       delete block.wrapFrom;
     }
     FulltextReading.printedLabels(usable,lines);
@@ -3052,16 +4270,30 @@ var PDFLayout = (() => {
 
   const nonAuthorProseRE = /\b(?:the|of|in|for|with|on|by|to|from|at|as|is|are|was|were|using|based|under|effect|study|properties|materials|composites|absorption|microwave|magnetic|dielectric|analysis|method|model|system|high|low|new|novel|review|progress|challenges|temperature|evolution|surface|structure)\b/i;
 
+  const issueLine=/^(\p{Lu}[\p{L} &.,-]{3,62})\s+[A-Z]?\d{1,4}\s*\((?:19|20)\d\d\)\s*\d{1,7}\s*(?:[–-]\s*\d{1,7}|\(\d{1,3}\s*pp\))$/u;
+
   // Keep publisher notices separate from captions and body text, where
   // the same publisher's name or date can be part of a sentence.
   function publicationNotice(text, line, height) {
+    if(line.size<=10 && (line.rect[1]<height*.42 &&
+         /^Received:\s*\d{1,2} [A-Z][a-z]{2,8} (?:19|20)\d\d\s*\/\s*Accepted:\s*\d{1,2} [A-Z][a-z]{2,8} (?:19|20)\d\d\s*\/\s*Published online:\s*\d{1,2} [A-Z][a-z]{2,8} (?:19|20)\d\d\.?$/.test(text) ||
+        line.rect[1]>height*.7 && /^Manuscript submitted [A-Z][a-z]{2,8} \d{1,2}, (?:19|20)\d\d\.$/.test(text)))return true;
+    if(line.rect[1]<height*.067 && line.size<=11 && (
+      /^(?:January|February|March|April|May|June|July|August|September|October|November|December) (?:19|20)\d\d$/.test(text) ||
+      /^(?:G Model|[\p{L} .&–-]{5,80} xxx \((?:19|20)\d{2}\) xxx[-–—]xxx)$/u.test(text)))return true;
     if(/^View publication stats$/i.test(text) && line.rect[1]>height*.9)return true;
+    if (/^©\s*[\p{Lu}][^.!?]{2,140}\b(?:19|20)\d{2}\.?$/u.test(text) && line.size<=12)return true;
     if (/^(?:(?:[©&r]|Copyright:?\s*©?)\s*(?:19|20)\d{2}\s+(?:by the authors\b|The authors?\b|.*?\bAll rights reserved\b)|©\s*Springer Science\+Business Media\b|All rights reserved\.\s*(?:No part\b|$))/i.test(text)) return true;
     if (/^(?:ISSN\s*:\s*\d{4}-\d{3}[\dX]|PII\s*:\s*[A-Z]\d{4}-\d{3}[\dX]\(|Online at [\w.-]+\.(?:org|net|com)\/|journal homepage\s*:\s*(?:https?:\/\/|www\.)|See https?:\/\/\S+\/sharingguidelines\b|To link to this article:\s*https?:\/\/|Published online:\s*\d{1,2}\s+\w+\s+\d{4}\.?$)/i.test(text)) return true;
     if (/^(?:[A-Za-z0-9-]+\.)+(?:org|net|com)(?:\/\S*)?$/i.test(text)) return true;
+    if (line.rect[1]>height*.88 && /^[@©] [\p{L} &.]{3,64}\s*\/\s*Printed in [\p{L} ]+$/u.test(text))return true;
     if (line.rect[1]>height*.8 && /^(?:(?:19|20)\d{2}\s+Wiley[-–]VCH Verlag\b|(?:\d+\s*)?Author to whom (?:any )?correspondence\b|.*?\bID:\s*(?:\d{1,3}\.){3}\d{1,3}\b)/i.test(text)) return true;
+    if (line.rect[1]<height*(line.size<=10 ? .21 : .16) && issueLine.test(text))return true;
+    if (line.size<=11 && /^PACS(?: numbers?)?\s*:/i.test(text)){
+      const codes=text.slice(text.indexOf(":")+1).split(/[;,]/);
+      if(codes.length<=20 && codes.every(c=>/^\d{2}\.\d{2}(?:\.[+−\-A-Za-z][a-zA-Z])?$/.test(c.replace(/\s+/g,""))))return true;
+    }
     if (line.rect[1]<height*.16 && (
-        /^\p{Lu}[\p{L} &.,-]{3,62}\s+\d{1,4}\s*\((?:19|20)\d\d\)\s*\d{1,6}\s*[–-]\s*\d{1,6}$/u.test(text) ||
         /^(?:Journal of [\p{L} &.,-]{3,80}, Vol\. \d+|[\p{L} &,-]{4,60} Vols?\. \d+[-–]\d+|Online available since .*? at www\.|©\s*\((?:19|20)\d\d\)\s+\p{Lu})/u.test(text) ||
         /^(?:\d{1,6}\s+)?(?:\p{Lu}\.\s*){1,3}\p{Lu}[\p{L}’'.-]+\s+(?:et al\.|and\s+(?:\p{Lu}\.\s*){1,3}\p{Lu}[\p{L}’'.-]+)\s+\/\s+\p{Lu}/u.test(text))) return true;
     return false;
@@ -3069,12 +4301,18 @@ var PDFLayout = (() => {
 
   function publicationIdentifier(line, height, inCaption) {
     const text = FulltextText.plain(line.text).trim();
+    // Suppress publisher download stamps before batch construction,
+    // even if a sparse cover page was classified as a figure.
+    if(/^(?:This (?:article|content|document) (?:has been|was) )?downloaded (?:by |from (?:the )?IP(?: address)?\b)/i.test(text) &&
+        /\b(?:IP(?: address)?\b|(?:\d{1,3}\.){3}\d{1,3}\b)/i.test(text))return true;
     if (!inCaption && publicationNotice(text,line,height)) return true;
     if (!inCaption && /^(?:\[(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)10\.\d{4,9}\/\S+\]|e-?mail\s*:\s*[\w.+-]+@[\w.-]+\.\w{2,}|(?:\w+\s+){0,6}Accepted Manuscript)$/i.test(text)) return true;
     if (!inCaption && text.length<200 && (
         /^Published on (?:\d{1,2}\s+\w+\s+\d{4}\s+on https?:\/\/|Web \d{1,2}\/\d{1,2}\/\d{4})/i.test(text) ||
-        /^(?:Available online|Received(?: in revised form)?|Revised|Accepted|Published(?: online)?):?\s+\d{1,2}(?:st|nd|rd|th)?\s+\w+,?\s+(?:19|20)(?:\d{2}|xx)(?:$|[;,]|\s+(?:Received|Accepted|Published|Revised)\b)/i.test(text) ||
+        /^(?:Available online|(?:Received|Accepted)(?: in revised form)?|Revised|Published(?: online)?):?\s+\d{1,2}(?:st|nd|rd|th)?\s+\w+,?\s+(?:19|20)(?:\d{2}|xx)(?:$|[;,]|\s+(?:Received|Accepted|Published|Revised)\b)/i.test(text) ||
         /^(?:Received|Revised Manuscript Received):\s+\w+\s+\d{1,2},?\s+(?:19|20)\d{2}\b/i.test(text)))return true;
+    if (!inCaption && line.rect[1]<height*.48 && line.size<=11 && text.length<=185 &&
+        /^(?:Manuscript (?:submitted|received)|Received) [A-Z][a-z]{2,9} \d{1,2},\s*(?:19|20)\d{2};\s*(?:revised(?: manuscript received)?|accepted)\s+[A-Z][a-z]{2,9} \d{1,2},\s*(?:19|20)\d{2}(?:[.;]\s*(?:Published|accepted)(?: online)? [A-Z][a-z]{2,9} \d{1,2},\s*(?:19|20)\d{2})?\.?$/i.test(text))return true;
     if (!inCaption && line.rect[1]<height*.24 &&
        /^(?:e-)?Journal of [\p{L}., &-]+ \d+(?:,\s*\d+(?:[-−–]\d+)?)?\s*\((?:19|20)\d\d\)(?:\s*\d+(?:[-−–]\d+)?)?$/u.test(text)) return true;
     if (!inCaption && (line.rect[1]<height*.12 || line.rect[3]>height*.88) && (
@@ -3094,7 +4332,7 @@ var PDFLayout = (() => {
     if (!inCaption && line.rect[1] < height*.48 &&
         /^\((?:Presented|Received)\s+\d{1,2}\s+[A-Z][a-z]+\s+(?:19|20)\d\d[;,]/.test(text)) return true;
     if (!inCaption && line.rect[1] < height*.20 &&
-        /^(?:view article online|view journal\s*\|\s*view issue|dynamic article links|wileyonlinelibrary\.com)$/i.test(text)) return true;
+        /^(?:view article online|view journal(?:\s*\|\s*view issue)?|dynamic article links(?:\s*(?:C\s*<|[▶►]))?|wileyonlinelibrary\.com)$/i.test(text)) return true;
     if (line.rect[1] > height*.72 && /^(?:\S{1,4}\s*)?Author to whom correspondence\b/i.test(text)) return true;
     if ((line.rect[1]<height*.10 || line.rect[3]>height*.90) &&
         /^\d{1,2}\s+[A-Za-z]{3,9}\s+(?:19|20)\d\d\s+\d{1,2}:\d{2}:\d{2}$/.test(text)) return true;
@@ -3139,7 +4377,7 @@ var PDFLayout = (() => {
         FulltextText.withoutEmail(text)!==text)) return true;
     if ((text.match(/\b[A-Z]\.(?:-[A-Z]\.)?\s+[A-Z][a-z]+/g) || []).length >= 3) return true;
     if (/^(?:Received|Accepted|Revised|Published(?: online)?):\s*[A-Za-z]+\s+\d{1,2},\s+\d{4}$/i.test(text)) return true;
-    if (!inCaption && /creative commons attribution|springer nature/i.test(text) &&
+    if (!inCaption && (/springer nature/i.test(text) || ccAttributionNotice(text)) &&
         !/(?:reproduced|adapted|permission)\b/i.test(text)) return true;
     if (/^(?:\S{1,3}\s+)?(?:co[- ]?first authors?|authors? contributed equally|author information|orcid(?: id)?\s*[:：])/i.test(text)) return true;
     if (/downloaded from (?:https?:\/\/|(?:[\w-]+\.)+\w+\/)|terms-and-conditions|published on \d+ .* downloaded on|onlinelibrary\.wiley\.com|sciencedirect\.com/i.test(text)) {
@@ -3147,6 +4385,7 @@ var PDFLayout = (() => {
     }
     if (inCaption && /^©\s*\d{4}\b/.test(text))return false;
     if (line.rect[1] < height * 0.08 || line.rect[3] > height * 0.92) {
+      if(line.size<=9 && text.length<110 && /^[A-Z][A-Z ,&–-]{3,} TRANSACTIONS(?: [A-Z])?$/u.test(text))return true;
       // A citation can begin a full sentence at the head of a column.
       // Keep "et al.: TITLE" running heads and journal credits separate.
       if (/^(?:[A-Z]\.\s+)?\p{Lu}[\p{L}’'-]+\s+et al\.\s*(?:(?:\[[\d,–− -]+\]|\d[\d,–−-]*|\((?:19|20)\d\d\))\s*)?\p{Ll}{2,}\b/u.test(text)) return false;
@@ -3171,7 +4410,456 @@ var PDFLayout = (() => {
 
   const citationBox = /^(?:(?:how )?to cite this article|citation)\s*:/i;
 
-  function markPublicationIdentifiers(lines, height) {
+  // Publishers often set the whole contact note with a hanging indent.
+  // Keep a wrapped name, phone number or contribution note only next
+  // to a verified contact in the same small-print column.
+  function markContactContinuations(lines,index,text,height,captionLines) {
+    const first=lines[index],em=first.size;
+    if(!(em>0 && em<=11) || first.rect[1]<=height*.6 || first.tableCell || captionLines.has(first))return;
+    const email=text.includes("@") && FulltextText.withoutEmail(text)!==text;
+    // The line immediately above a footer email can be a starred
+    // professional membership or the beginning of a wrapped phone number.
+    // A PDF may store the email before the earlier line.
+    if(email && em<=10 && first.rect[1]>height*.72 && !first.rotation && !first.equation){
+      for(const note of [lines[index-1],lines[index+1]]){
+        if(!note || note.rotation || note.equation || note.tableCell || captionLines.has(note) ||
+            Math.abs(note.size-em)>em*.12 || Math.abs(note.rect[0]-first.rect[0])>2*em ||
+            first.rect[1]-note.rect[3]<-.15*em || first.rect[1]-note.rect[3]>.8*em)continue;
+        const prefix=FulltextText.plain(note.text).trim();
+        if(/^[*⁎∗†‡]\s*(?:\p{Lu}[\p{L}’'-]{1,32} ){1,6}Society (?:Senior )?Member\.?$/u.test(prefix) ||
+            /^(?:[*⁎∗†‡#]|\d{1,2})?\s*To whom (?:any )?correspondence should be addressed[.:;]\s*(?:phone|tel(?:ephone)?\.?|fax)\s*:\s*\+?\d[\d()\s.–-]{3,30}$/i.test(prefix))
+          note.identifier=true;
+      }
+    }
+    if(!email && !/\bcorresponding authors?\b/i.test(text))return;
+    let last=first;
+    for(const next of lines.slice(index+1,index+5)){
+      const gap=next.rect[1]-last.rect[3];
+      if(next.tableCell || captionLines.has(next) || gap<-.2*em || gap>em ||
+          Math.abs(next.rect[0]-first.rect[0])>3*em || Math.abs(next.size-em)>em*.16)break;
+      const part=FulltextText.plain(next.text).trim();
+      const name=email && last===first &&
+        /^\(\s*(?:\p{Lu}\.\s*-?\s*){1,4}(?:\(\p{Lu}[\p{L}’'-]+\)\s+)?\p{Lu}[\p{L}\p{M}’'-]+(?:\s+\p{Lu}[\p{L}\p{M}’'-]+)?\s*\)[.,;]?$/u.test(part);
+      const phone=/^(?:fax|tel(?:ephone)?\.?)\s*:\s*\+?\d[\d()\s.–-]{5,28}\d[.;]?$/i.test(part);
+      const note=part.replace(/^(?:\d{1,2}|[*†‡#⁎∗])\s*/u,"");
+      const equal=/^Equal contributions?\.?$/i.test(note) ||
+        /^(?:These|Both|The (?:first )?(?:two|three|four)) authors (?:have )?contributed? equally to (?:this|the) (?:work|article|paper|study|research)\.?$/i.test(note);
+      const byline=/^(?:co[- ]first|joint first|co[- ]senior|senior|lead|first) authors?[.]?$/i.test(note) &&
+        /^(?:<sup>[\d*†‡]+<\/sup>|\d{1,2}\s|[*†‡#⁎∗])/.test(next.text);
+      if(!name && !phone && !equal && !byline)break;
+      first.identifier=next.identifier=true;
+      if(equal)break;
+      last=next;
+    }
+  }
+
+  // Independently typeset mastheads often have two text layers, or a
+  // logo split into several lines. A short word on its own is not enough:
+  // require the same imprint elsewhere, duplicate ink, or a paired toolbar.
+  function publisherMarks(lines,height,header) {
+    const plain=l=>FulltextText.plain(l.text).trim();
+    const key=l=>plain(l).toLowerCase().replace(/[\s-]+/g,"");
+    // A folio and a volume/issue label at opposite ends of the same
+    // baseline corroborate a running title. An isolated "Issue" or a
+    // numbered heading does not establish this, even near the top.
+    const rail=header.filter(l=>!l.rotation && !l.equation && !l.tableCell &&
+      l.rect[3]<height*.065 && l.size>0 && l.size<=11);
+    for(const side of rail){
+      if(!/^(?:Vol\.|Issue)\s*\d{1,4}$/i.test(plain(side)))continue;
+      const em=side.size;
+      const row=rail.filter(l=>Math.abs(l.rect[1]+l.rect[3]-side.rect[1]-side.rect[3])<em*.56 &&
+          Math.abs(l.size-em)<.17*em).sort((a,b)=>a.rect[0]-b.rect[0]);
+      if(row.length!==3 || row[1]===side || !/^\d{1,5}$/.test(plain(row[0]===side?row[2]:row[0])) ||
+          row[1].rect[0]-row[0].rect[2]<em || row[2].rect[0]-row[1].rect[2]<em ||
+          row[2].rect[0]-row[0].rect[2]<em*24 || !/^[A-Z]/.test(plain(row[1])) ||
+          !/(?:[A-Za-z]+\s+){3}/.test(plain(row[1])) || /[.!?:;]$/.test(plain(row[1])))continue;
+      for(const l of row)l.identifier=true;
+    }
+    for(const l of header){
+      if(l.rotation || l.tableCell || l.equation || !(l.size<=11) || l.rect[3]>height*.18)continue;
+      if(/^JOURNAL OF [A-Z &,-]{8,100}\.\s*(?:19|20)\d\d,\s*\d{1,4}\s*\(\d{1,3}\)\s*:\s*\d{1,6}\s*[-–]\s*\d{1,6}$/.test(plain(l)))
+        l.identifier=true;
+    }
+    const footer=lines.filter(l=>l.rect[1]>height*.8 && !l.rotation);
+    const names=new Set(),imprints=new Map();
+    for(const l of footer){
+      const t=plain(l);
+      const m=t.match(/\b(?:www\.)?[\w.-]+\.[a-z]{2,}\/journals?\/([a-z][\w-]{2,45})\/?(?:[?#]\S*)?$/i);
+      if(m)names.add(m[1].toLowerCase().replace(/-/g,""));
+      // Match the full journal name, year, volume and page range. The
+      // folio can sit on either side of the separator on alternate pages.
+      const issue=t.includes("|") && t.match(/^(?:\d{1,7}\s*\|\s*)?([\p{L}][\p{L}. &-]{2,50}),\s*(?:19|20)\d\d,\s*\d{1,4},\s*\d{1,7}[–−-]\d{1,7}(?:\s*\|\s*\d{1,7})?$/u);
+      if(issue)imprints.set(issue[1].trim(),l.size);
+    }
+    // A logo can share a name with a research topic. Require its other
+    // occurrence in an actual issue line or a centred publisher address.
+    const journals=new Set(),domains=new Map();
+    for(const l of header){
+      if(l.rotation || l.equation || l.size>10)continue;
+      const t=plain(l),issue=t.match(issueLine);
+      if(issue)journals.add(issue[1].toLowerCase().trim());
+      const url=t.match(/^Available online at (?:https?:\/\/)?(?:www\.)?([a-z0-9-]{4,40})\.(?:com|org|net)\/?$/i);
+      if(url)domains.set(url[1].toLowerCase(),l);
+    }
+    const doiNeighbour=(l,v)=>v && !v.rotation && Math.abs(l.rect[0]-v.rect[0])<l.size &&
+      Math.abs(l.size-v.size)<l.size*.16 && Math.abs(l.rect[1]-v.rect[1])<=l.size*1.9 &&
+      /^(?:DOI:?\s*|https?:\/\/(?:dx\.)?doi\.org\/)10\.\d{4,9}\/\S+$/i.test(plain(v));
+    for(const [i,l] of header.entries()){
+      if(l.rotation || l.equation || l.tableCell)continue;
+      const t=plain(l);
+      if(t.length>64)continue;
+      if(l.size<=10 && (/^[A-Z][\p{L}&.-]{1,15}(?: [\p{L}&.-]{1,12}){0,2} Press$/u.test(t) &&
+          doiNeighbour(l,header[i-1]) ||
+          /^\p{Lu}[\p{L} &.-]{2,42} \d{1,4}, \d{1,7}[–−-]\d{1,7} \((?:19|20)\d\d\)$/u.test(t) &&
+          doiNeighbour(l,header[i+1])))l.identifier=true;
+      if(l.rect[1]>height*.14)continue;
+      // Some mastheads combine a large wordmark on the left with an
+      // issue/DOI and copyright stack on the right. The word alone,
+      // a nearby sentence, or a body-size label is not sufficient.
+      if(/^journal$/i.test(t) && l.size>=14 && l.rect[1]<height*.1 &&
+         header.some(d=>d.rect[0]>l.rect[2]+l.size*3 && d.size*1.8<l.size &&
+           Math.abs(d.rect[3]-l.rect[1])<l.size &&
+           /^(?:DOI:?\s*|https?:\/\/(?:dx\.)?doi\.org\/)10\.\d{4,9}\/\S+$/i.test(plain(d)) &&
+           header.some(c=>c.rect[1]>=d.rect[3]-.25 && c.rect[1]-d.rect[3]<d.size &&
+             Math.abs(c.rect[2]-d.rect[2])<d.size && /^©\s*(?:19|20)\d\d\s+\S/.test(plain(c)))))
+        l.identifier=true;
+      if(l.size<=10 && t===t.toUpperCase() && journals.has(t.toLowerCase()))l.identifier=true;
+      // Split wordmarks may use two different font sizes. Require the
+      // complete journal name to occur in the issue line on this page.
+      const nextWord=header[i+1];
+      if(nextWord && /^[A-Z][A-Z &-]{2,36}$/.test(t) && !nextWord.rotation && !nextWord.equation &&
+          /^[A-Z][A-Z &-]{2,36}$/.test(plain(nextWord)) && nextWord.rect[1]>l.rect[1] &&
+          nextWord.rect[1]-l.rect[3]<l.size*.6 && Math.abs(l.rect[0]-nextWord.rect[0])<l.size &&
+          journals.has((t+" "+plain(nextWord)).toLowerCase()))l.identifier=nextWord.identifier=true;
+      const web=domains.get(t.toLowerCase());
+      if(web && l.size>web.size*1.25 && web.rect[3]<=l.rect[1] && l.rect[1]-web.rect[3]<l.size &&
+         Math.abs(l.rect[0]+l.rect[2]-web.rect[0]-web.rect[2])<l.size)l.identifier=true;
+      if(imprints.has(t) && (l.rect[1]<height*.06 ||
+         l.rect[1]<height*.1 && l.size>imprints.get(t)*1.5))l.identifier=true;
+      if(l.size>=12 && (l.bold || l.italic) && names.has(key(l)))l.identifier=true;
+      if(/^journal of$/i.test(t) && l.rect[1]<height*.085){
+        const title=[l];
+        for(const next of header.slice(i+1,i+4)){
+          const a=title.at(-1);
+          if(next.rect[1]<=a.rect[1] || next.rect[1]-a.rect[3]>l.size*.8 ||
+              Math.abs(next.rect[0]-l.rect[0])>l.size || Math.abs(next.size-l.size)>l.size*.12 ||
+              !/^[A-Z][\p{L} &-]{1,55}$/u.test(plain(next)))break;
+          title.push(next);
+          const word=title.map(key).join("");
+          if(header.some(v=>!title.includes(v) && key(v)===word))
+            for(const item of title)item.identifier=true;
+        }
+      }
+      if(!/^[\p{L} -]{4,36}$/u.test(t) || !/^[A-Z][A-Z -]+$/.test(t) ||
+          l.rect[1]>height*.1)continue;
+      // A hidden typesetting layer at the same location must never punch
+      // a hole in the visible banner. Keep a single searchable label.
+      const front=header.find(v=>v!==l && !v.rotation && v.size>l.size*1.12 &&
+        v.rect[0]<=l.rect[0]+1 && v.rect[2]>=l.rect[2]-1 &&
+        v.rect[1]<=l.rect[1]+1 && v.rect[3]>=l.rect[3]-1 && key(v)===key(l));
+      if(front){
+        l.identifier=front.identifier=true;
+        l.shadowOf=front;
+        front.preserveInk=true;
+      }
+    }
+    const toolbar=lines.filter(l=>!l.rotation && l.rect[1]<height*.4 && l.size<=12 &&
+      /^(?:View|Online|Export|Citation)$/i.test(plain(l)));
+    for(const a of toolbar){
+      if(!/^View$/i.test(plain(a)))continue;
+      const below=(first,re)=>toolbar.find(v=>re.test(plain(v)) && v.rect[1]>first.rect[1] &&
+        v.rect[1]-first.rect[3]<a.size*.6 && Math.abs(v.size-a.size)<a.size*.12 &&
+        Math.abs(v.rect[0]+v.rect[2]-first.rect[0]-first.rect[2])<a.size);
+      const b=below(a,/^Online$/i), c=toolbar.find(v=>/^Export$/i.test(plain(v)) &&
+        Math.abs(v.rect[1]-a.rect[1])<a.size*.3 && Math.abs(v.size-a.size)<a.size*.12 &&
+        v.rect[0]>a.rect[2] && v.rect[0]-a.rect[2]<a.size*5);
+      const d=c && below(c,/^Citation$/i);
+      if(b && d)for(const l of [a,b,c,d])l.identifier=true;
+    }
+  }
+
+  // A capitalized phrase on the middle line of a title can look exactly
+  // like two names. Require matching type, alignment and baseline pitch
+  // on both sides. Never pull contact details, byline marks or captions
+  // into a title. A preposition on a third centred line also outweighs
+  // a separate low-confidence region returned by the layout detector.
+  function titleContinuations(lines,height) {
+    const text=l=>FulltextText.plain(l.text).trim();
+    // A title in headline case can start with two noun phrases which
+    // parse as a pair of authors. Recover the first line before grouping.
+    for(let i=0;i+1<lines.length;i++){
+      const a=lines[i],b=lines[i+1],em=a.size;
+      // A temperature or field at the end of a long title may have
+      // been classified as a stand-alone equation. Check its type,
+      // baseline advance, left/center alignment and grammatical link.
+      if(b.equation && !a.equation && em>=11 && b.rect[1]<height*.36 &&
+         [a,b].every(l=>!l.identifier && !l.rotation && !l.tableCell && !l.ocr &&
+           l.bold===a.bold && l.italic===a.italic && Math.abs(l.size-em)<em*.07 &&
+           !/@|[=∑√∫≈<>±]|^\(?\d+\)\s*$/u.test(text(l))) &&
+         b.rect[1]-a.rect[1]>em*.72 && b.rect[1]-a.rect[1]<em*1.76 &&
+         a.rect[2]-a.rect[0]>em*11 && (text(a).match(/\p{L}{3,}/gu)||[]).length>=3 &&
+         !/[.?!:]$/.test(text(a)) && (Math.abs(a.rect[0]-b.rect[0])<em*.64 ||
+           Math.abs(a.rect[0]+a.rect[2]-b.rect[0]-b.rect[2])<em) &&
+         /(?:\b(?:in|of|to|for|at|from|under|between|with|and)\b|\d\s*(?:atm|bar|Pa|kPa|MPa)\b)/i.test(text(a)+" "+text(b)) &&
+         /\d+(?:\.\d+)?\s*(?:°\s*[CF]|℃|K|(?:[kMG]?Hz|[kM]?Pa|[mnµμ]?m|[kM]?Oe|[mµμ]?T|eV))\s*$/u.test(text(b)) &&
+         (a.bold || em>=12.5 || a.ai?.role==="doc_title" && b.ai===a.ai)){
+        b.equation=false;
+        b.titlePredecessor=a;
+        b.titleContinuation=true;
+      }
+      // A colon before the subtitle is not a paragraph boundary.
+      // Confirm both fragments occupy the same printed title tier and
+      // share a margin or centre, away from names and running heads.
+      if(em>=12 && b.rect[1]<height*.36 && /:$/.test(text(a)) &&
+          /^[A-Z]\p{L}{2,}\s+/u.test(text(b)) && Math.abs(b.size-em)<em*.07 &&
+          [a,b].every(l=>!l.identifier && !l.rotation && !l.ocr && !l.tableCell && !l.equation &&
+            l.bold===a.bold && l.italic===a.italic && l.rect[2]-l.rect[0]>em*11 &&
+            !/(?:<sup>|@|^abstract\b|^keywords?\b|^(?:fig(?:ure)?|table)\.?\s+\d)/i.test(l.text)) &&
+          b.rect[1]-a.rect[1]>em*.72 && b.rect[1]-a.rect[1]<em*1.75 &&
+          (Math.abs(a.rect[0]-b.rect[0])<em*.62 || Math.abs(a.rect[0]+a.rect[2]-b.rect[0]-b.rect[2])<em) &&
+          (a.ai?.role==="doc_title" && b.ai?.role==="doc_title" ||
+            em>=14 && text(a).length>=28 && text(b).length>=20 && !/[.!?]$/.test(text(b)))){
+        b.titlePredecessor=a;
+        b.titleContinuation=true;
+      }
+      if(!a.identifier || b.identifier || em<12 || b.rect[1]>height*.34 ||
+         !/^(?:\p{Lu}[\p{L}-]+\s+){1,3}and(?:\s+\p{Lu}[\p{L}-]+){1,3}$/u.test(text(a)) ||
+         !/^(?:of|for|in|from|with|on|by|at|to|and|under)\s/.test(text(b)) ||
+         ![a,b].every(l=>!l.rotation && !l.equation && !l.ocr && !l.tableCell &&
+           l.bold===a.bold && l.italic===a.italic && Math.abs(l.size-em)<em*.065 &&
+           !/<sup>|[;:@*†‡]/.test(l.text) && !/\b(?:department|university|institute|faculty)\b/i.test(l.text)) ||
+         b.rect[1]-a.rect[1]<em*.75 || b.rect[1]-a.rect[1]>em*1.8 ||
+         a.rect[2]-a.rect[0]<em*14 || b.rect[2]-b.rect[0]<em*6 ||
+         Math.abs(a.rect[0]-b.rect[0])>em*.7 && Math.abs(a.rect[0]+a.rect[2]-b.rect[0]-b.rect[2])>em*1.7)continue;
+      a.identifier=false;
+      b.titlePredecessor=a;
+    }
+    for(let i=1;i+1<lines.length;i++){
+      const a=lines[i-1],b=lines[i],c=lines[i+1],em=b.size;
+      if(em<12 || b.rect[1]>height*.34 || a.identifier || c.identifier ||
+          !b.identifier && !/^(?:of|for|in|from|with|on|by|at|to|and|under)\s/.test(c.text))continue;
+      const dy=b.rect[1]-a.rect[1];
+      if(dy<em*.75 || dy>em*1.8 || Math.abs(c.rect[1]-b.rect[1]-dy)>em*.28 ||
+          ![a,b,c].every(l=>!l.rotation && !l.equation && !l.ocr && !l.tableCell &&
+            l.bold===b.bold && l.italic===b.italic && Math.abs(l.size-em)<em*.065 &&
+            l.rect[2]-l.rect[0]>=em*5 && !/<sup>|[,;:@*†‡]|[.?!]$/i.test(l.text) &&
+            !/^(?:fig(?:ure)?|table|abstract|keywords?|department|institute|university|journal)\b/i.test(l.text)))continue;
+      const aligned=(p,q)=>Math.abs(p.rect[0]-q.rect[0])<em*.7 ||
+        Math.abs(p.rect[0]+p.rect[2]-q.rect[0]-q.rect[2])<em*1.7;
+      if(!aligned(a,b) || !aligned(b,c) || a.rect[2]-a.rect[0]<em*14 ||
+         !nonAuthorProseRE.test(text(a)) || !nonAuthorProseRE.test(text(c)))continue;
+      if(b.identifier){
+        if(!/^(?:\p{Lu}[\p{L}-]*\s+){1,3}and\s+(?:\p{Lu}[\p{L}-]*\s+){1,2}\p{Lu}[\p{L}-]*$/u.test(text(b)) ||
+            text(b).length<23 || !/\p{L}{8,}/u.test(text(b)))continue;
+        b.identifier=false;
+      }
+      b.titlePredecessor=a;
+      c.titlePredecessor=b;
+    }
+  }
+
+  // A funding body split across lines can look exactly like a list of
+  // authors. Require a funding verb, continuous prose geometry and an
+  // actual award number before unmarking an interior line.
+  function fundingContinuations(lines) {
+    // Read the whole award sentence before deciding that a university
+    // begins a new address. The last several lines may all be marked as
+    // metadata, even when the grant number was in the previous column row.
+    for(const [i,heading] of lines.entries()){
+      if(!/^(?:acknowledg(?:e)?ments?|funding(?: sources?)?)\s*[.:]?\s*$/i.test(heading.text) ||
+          !heading.rect || heading.rotation || heading.tableCell)continue;
+      const first=lines[i+1],em=first?.size;
+      if(!first?.rect || !(em>0) || first.rect[1]<heading.rect[3]-.2*em ||
+         first.rect[1]>heading.rect[3]+2.8*em || Math.abs(first.rect[0]-heading.rect[0])>2.5*em)continue;
+      let sentence=[];
+      for(let j=i+1;j<Math.min(i+33,lines.length);j++){
+        const line=lines[j],prior=lines[j-1];
+        if(!line.rect || line.rotation || line.tableCell || line.equation || line.ocr ||
+           Math.abs(line.size-em)>.13*em || Math.abs(line.rect[0]-heading.rect[0])>2.5*em ||
+           j>i+1 && (line.rect[1]-prior.rect[3]>em*.95 || line.rect[1]-prior.rect[3]<-.24*em) ||
+           /@|https?:|[†‡*]|^\s*(?:<sup>|(?:corresponding author|references|notes|appendix|conflicts? of interest|supporting information)\b)/i.test(line.text))break;
+        sentence.push(line);
+        // Grant numbers in a university name can resemble a postcode.
+        // An award list may end its physical column mid-sentence. Only
+        // clear that flag on a full-width continuation with an explicit
+        // grant code and a conjunction leading into the next column.
+        const next=lines[j+1];
+        const grantWrap=sentence.length>=2 && line.identifier && !prior.identifier &&
+          Math.abs(line.rect[2]-prior.rect[2])<em && Math.abs(line.rect[0]-prior.rect[0])<em &&
+          line.rect[2]-line.rect[0]>14*em && !/[.!?]\s*$/.test(prior.text) &&
+          /\b[A-Z]{2,8}-\d{4,10}\b.*,\s+(?:and|or|as well as)(?:\s+the)?\s*$/u.test(line.text) &&
+          (!next || next.rect && next.rect[0]>line.rect[2] && next.rect[1]<heading.rect[1] &&
+            Math.abs(next.size-em)<em*.13 && !next.bold && !next.tableCell && !next.rotation);
+        if(!grantWrap && (!/[.!?]\s*$/.test(line.text) ||
+            /\b(?:Nos?|Dr|Prof|Inc|Univ|Ltd)\.\s*$/i.test(line.text)))continue;
+        const text=sentence.map(l=>l.text).join(" ");
+        if(sentence.length>=2 && !sentence[0].identifier && sentence.some(l=>l.identifier) &&
+            /\b(?:thank|acknowledge|support(?:ed)?|funded|sponsored|financed)\b/i.test(text) &&
+            /\b(?:grant|project|award|foundation|funds?|program(?:me)?)s?\b/i.test(text) &&
+            /\b(?:[A-Z]{0,5}\d{5,}|[A-Z0-9]{2,}-(?:[A-Z0-9]+-)*\d{3,})\b/i.test(text) &&
+            !/\b(?:fax|telephone|postal code|zip code|e-?mail|orcid)\b/i.test(text)){
+          for(const l of sentence)l.identifier=false;
+        }
+        sentence=[];
+      }
+    }
+    for(let i=1;i+1<lines.length;i++){
+      const l=lines[i],a=lines[i-1],b=lines[i+1],em=l.size;
+      if(!l.identifier || a.identifier || !em || [a,l,b].some(v=>v.ocr || v.rotation ||
+        v.equation || v.tableCell || !v.rect || Math.abs(v.size-em)>em*.12 ||
+        Math.abs(v.rect[0]-l.rect[0])>em*.6 || /@|<sup>|[†‡*]/u.test(v.text)))continue;
+      const gap=(p,q)=>q.rect[1]-p.rect[3];
+      if([gap(a,l),gap(l,b)].some(g=>g<-.2*em || g>em*.8) ||
+        Math.abs(a.rect[2]-l.rect[2])>em || l.rect[2]-l.rect[0]<em*12)continue;
+      if(!/\b(?:supported|funded|financed|sponsored)\s+by\b/i.test(a.text) ||
+          /[.!?]\s*$/u.test(a.text) ||
+          !/^[\p{Lu}][\p{L}& ’'-]{12,110}\p{L}$/u.test(l.text) ||
+          !/\b(?:Foundation|Commission|Program(?:me)?|Project|Council|Fund|Research|Development|Ministry|Department|Academy)\b/.test(l.text+" "+b.text) ||
+          !/\((?:(?:Grant|Project)\s+)?(?:Nos?\.?\s*)?(?=[\w/-]{4,24}\))(?=[\w/-]*\d)[\w/-]+\)\s*[.,;]?$/i.test(b.text))continue;
+      l.identifier=false;
+    }
+  }
+
+  const ccLicenceLine=/^licen[cs]e\s*\(?\s*https?:\/\/creativecommons\.org\/licenses\/by(?:-nc)?(?:-nd|-sa)?\/\d\.\d\/?\s*\)?\.?$/i;
+  const ccWords=new Set(("this the a an is of under terms and conditions work article material open access "+
+    "licensed distributed reprinted creative commons attribution cc by nc nd sa international unported "+
+    "noncommercial noderivatives noderivs sharealike").split(" "));
+  function ccNoticeFragment(text){
+    // Check the whole intervening line. A sentence can mention a licence
+    // while also reporting a measurement that must reach the translator.
+    const s=text.trim().replace(/^on behalf of [^.]{1,90}\.\s+/i,"").toLowerCase();
+    return /\b(?:cc|creative|attribution|licensed|distributed|international|unported)\b/.test(s) &&
+      s.split(/[\s()‑–-]+/).every(w=>!w || ccWords.has(w) || /^\d\.\d$/.test(w));
+  }
+
+  // Version numbers and paths in a Creative Commons link are metadata.
+  // A separate measured value makes the line unsafe to keep as a notice.
+  function ccContainsQuantity(text){
+    const words=text.replace(/https?:\/\/[^\s)]+/gi," ");
+    return /\d/.test(words) && !FulltextText.measurementTerms(words).next().done;
+  }
+  function ccAttributionNotice(text){
+    const label=/\bCreative Commons Attribution\b/i.exec(text);
+    if(!label || ccContainsQuantity(text))return false;
+    // A standalone notice may end with terms of use. Validate its lead-in
+    // instead of treating every sentence mentioning the licence as metadata.
+    return /^(?:©|copyright\b|original content from\b)/i.test(text) ||
+      ccNoticeFragment(text.slice(0,label.index+label[0].length));
+  }
+
+  // Do not infer a corporate affiliation from a list of institution
+  // names. A superscript on a byline, a matching address, and the next
+  // contact row in the same column supply independent evidence.
+  function contactPairs(lines,height,captions){
+    const close=(a,b,em)=>!!b && !captions.has(b) && !b.equation && !b.rotation && !b.tableCell &&
+      Math.abs(a.rect[0]-b.rect[0])<em && b.rect[1]>a.rect[1] &&
+      b.rect[1]-a.rect[3]>-.12*em && b.rect[1]-a.rect[3]<1.7*em;
+    for(const [i,byline] of lines.entries()){
+      if(!byline.identifier || byline.rect[1]>.37*height || !byline.text.includes("<sup>"))continue;
+      const ids=new Set(Array.from(byline.text.matchAll(/<sup>(\d{1,2})<\/sup>/g),m=>m[1]));
+      if(ids.size<2 || !/[\p{L}’'-]+ [\p{Lu}][\p{L}’'-]+/u.test(byline.text))continue;
+      let last=byline;
+      const group=new Set(),addresses=[];
+      for(let j=i+1;j+1<lines.length && addresses.length<ids.size;j+=2){
+        const a=lines[j],b=lines[j+1],em=a.size;
+        if(!(em>=4 && em<byline.size*.9) || Math.abs(b.size-em)>.12*em ||
+           !close(last,a,em) || !close(a,b,em) || !b.identifier ||
+           !/^e-?mail\s*:\s*\S+@\S+\.\S+$/i.test(FulltextText.plain(b.text).trim()))break;
+        const label=/^<sup>(\d{1,2})<\/sup>\s*\p{Lu}/u.exec(a.text);
+        if(!label || !ids.has(label[1]) || group.has(label[1]) ||
+           !/,[^,]{1,100},[^,]{2,80};\s*$/.test(a.text))break;
+        addresses.push(a);
+        group.add(label[1]);
+        last=b;
+      }
+      if(addresses.length>=2)for(const a of addresses)a.identifier=true;
+    }
+  }
+
+  // Keep a compact citation/DOI panel beside an abstract in its
+  // original type. Validate each row separately: a sentence between
+  // anchors is still prose and must never be hidden by the interval.
+  function publicationPanel(lines,height,captions,sideways){
+    const words=l=>FulltextText.plain(l.text).trim();
+    const citation=/^[A-Z][\p{L}\s.,&-]{3,65}\s(?:19|20)\d\d\.\s*\d{1,4}:\s*\d{1,6}[-–]\d{1,6}\.?$/u;
+    if(sideways){
+      for(const l of lines){
+        if(l.size>10 || captions.has(l) || l.rect[1]>height*.08 && l.rect[3]<height*.92)continue;
+        const s=words(l),download=/^(.*?)\s+Downloaded from (?:[\w-]+\.)+[a-z]{2,}\.?$/i.exec(s);
+        if(download && citation.test(download[1]) ||
+           /^Access provided by .{2,100} on \d{1,2}\/\d{1,2}\/(?:\d\d)?\d\d\.\s*For personal use only\.?$/i.test(s))
+          l.identifier=true;
+      }
+      return;
+    }
+    for(const [i,anchor] of lines.entries()){
+      const em=anchor.size;
+      if(em<=10 && anchor.rect[1]>.88*height && !captions.has(anchor) &&
+         /^Download by:\s*\[[^\]]{2,80}\]$/i.test(words(anchor))){
+        const time=lines.find(l=>Math.abs(l.rect[1]-anchor.rect[1])<.3*em &&
+          Math.abs(l.size-em)<.1*em && l.rect[0]-anchor.rect[2]>em &&
+          /^Date:\s*\d{1,2} [A-Z][a-z]{2,8} (?:19|20)\d\d,\s*At:\s*\d\d:\d\d$/.test(words(l)));
+        if(time)anchor.identifier=time.identifier=true;
+      }
+      if(!(em>0 && em<=10) || !/^This article['’]s doi:$/i.test(words(anchor)))continue;
+      const contact=lines[i+1];
+      if(!contact || !/^10\.\d{4,9}\/\S+$/i.test(words(contact)))continue;
+      const panel=lines.slice(Math.max(0,i-5),i+4);
+      if(panel.length!==9 || !citation.test(words(panel[0])) ||
+         !/^First published online\b.{0,72}\bon$/i.test(words(panel[1])) ||
+         !/^[A-Z][a-z]{2,8} \d{1,2}, (?:19|20)\d\d$/.test(words(panel[2])) ||
+         !/^[A-Z][\p{L}\s.,&-]{3,75} is online at$/u.test(words(panel[3])) ||
+         !/^(?:[\w-]+\.)+[a-z]{2,}$/i.test(words(panel[4])) ||
+         !/^Copyright\s*©c?\s*(?:19|20)\d\d\s+by\s+[\p{L}\s.,&-]+$/iu.test(words(panel[7])) ||
+         !/^All rights reserved\.?$/i.test(words(panel[8])))continue;
+      if(panel.some((l,j)=>captions.has(l) || l.equation || l.tableCell || l.rotation ||
+          Math.abs(l.size-em)>.12*em || Math.abs(l.rect[0]-anchor.rect[0])>.7*em ||
+          l.rect[2]-l.rect[0]>26*em || j>0 && (l.rect[1]<=panel[j-1].rect[1] ||
+          l.rect[1]-panel[j-1].rect[3]>1.6*em)))continue;
+      for(const l of panel)l.identifier=true;
+    }
+  }
+
+  function markPublicationIdentifiers(lines, height,sideways=false) {
+    // Download wrappers contain a citation and institutional access
+    // notice. The actual article starts on the following page.
+    if(lines.some(l=>/^This article was downloaded by\b/i.test(l.text)) &&
+       lines.some(l=>/^PLEASE SCROLL DOWN FOR ARTICLE\b/i.test(l.text)) &&
+       lines.some(l=>/^Publication details,\s*including instructions/i.test(l.text))){
+      for(const l of lines)l.identifier=true;
+      return;
+    }
+    // A sparse publisher cover often repeats the title on the next
+    // page. Keep the title translatable and retain the surrounding
+    // wordmark, access badge, navigation and citation in their own ink.
+    if(lines.some(l=>/^To cite this article\s*:/i.test(l.text)) &&
+       lines.some(l=>/^View the article online\b/i.test(l.text)) &&
+       lines.some(l=>/\bdownloaded from (?:the )?IP\b/i.test(l.text))){
+      // A linked bibliography in a narrow sidebar has underlines in
+      // the vector artwork. Keep those links and author names intact.
+      // The title on the left still participates in translation.
+      const side=lines.find(l=>/^Related content$/i.test(l.text.trim()) && l.rect[1]<height*.3 &&
+        lines.some(v=>/^Recent citations$/i.test(v.text.trim()) && v.rect[1]>l.rect[3] &&
+          v.rect[1]<height*.6 && Math.abs(v.rect[0]-l.rect[0])<l.size) &&
+        lines.some(v=>/^To cite this article\s*:/i.test(v.text) && v.rect[2]<l.rect[0]));
+      if(side){
+        let bottom=side.rect[3];
+        const sideRows=lines.filter(v=>!v.rotation && !v.ocr && !v.equation && v.size<=side.size &&
+          v.rect[0]>=side.rect[0]-.25 && v.rect[0]<side.rect[0]+side.size*3 && v.rect[1]>=side.rect[1]-.25);
+        for(const v of sideRows.sort((a,b)=>a.rect[1]-b.rect[1])){
+          if(v.rect[1]-bottom>side.size*4)break;
+          v.identifier=true;
+          bottom=Math.max(bottom,v.rect[3]);
+        }
+      }
+      let published=false;
+      if(lines.length<=26 || side)for(const l of lines){
+        if(/^To cite this article\s*:/i.test(l.text))published=true;
+        if(l.rect[3]<height*.11 && l.size<14 || /^OPEN ACCESS$/i.test(l.text) ||
+            published && /^(?:To cite this article|View the article online)\b/i.test(l.text))
+          l.identifier=true;
+      }
+    }
     // A copyright mark is sometimes two superimposed characters at the
     // end of an abstract. Keep the journal's real ink and link rectangle
     // while still translating the sentence that shares that baseline.
@@ -3189,13 +4877,30 @@ var PDFLayout = (() => {
       if (split<=0 || g.slice(split).map(b=>b[0]).join("")!==suffix) continue;
       const piece=(text,boxes,keep)=>({...l,text,glyphBoxes:boxes,rect:boxes.map(b=>b.slice(1,5)).reduce(union),
         identifier:keep,paragraphEnd:true,noExpand:true,equation:false});
-      if (wrapped) next.identifier=true;
+      const publisherWrap=/\bElsevier$/.test(match[2]) &&
+        /^Science (?:Ltd|B\.V)\.\s*All rights reserved\.?$/i.test(next?.text || "") &&
+        Math.abs(next.rect[0]-l.rect[0])<l.size && next.rect[1]>l.rect[1] &&
+        next.rect[1]-l.rect[3]<l.size && Math.abs(next.size-l.size)<l.size*.18;
+      if (wrapped || publisherWrap) next.identifier=true;
       lines.splice(i++,1,{...piece(match[1],g.slice(0,split),false),imprintTail:true},
         piece(match[2],g.slice(split),true));
     }
     // A publisher masthead is a logo, journal name and URL. Sending the
     // journal name in the title batch can put a second title in this strip.
     const header = lines.filter(l => l.rect[1] < height * .21);
+    publisherMarks(lines,height,header);
+    for(const l of header){
+      // A separate raised full stop drawn inside the opening capital
+      // belongs to the publisher's typesetting marks, not the wording.
+      if(l.size<12 || !/^<sup>\.<\/sup>[A-Z][a-z]{2,}\s/.test(l.text) ||
+          l.text.length<35 || !l.glyphBoxes?.length)continue;
+      const [dot,initial]=l.glyphBoxes;
+      if(initial && dot[0]==="." && initial[0]===l.text[12] &&
+          Math.abs(dot[1]-initial[1])<.15 && dot[3]<initial[3] && dot[2]<initial[2]){
+        l.text=l.text.slice(12);
+        l.glyphBoxes=l.glyphBoxes.slice(1);
+      }
+    }
     for(const [i,l] of header.entries()){
       if(!/^Reprints and permissions:?$/i.test(l.text) || l.size>10)continue;
       const row=header.slice(Math.max(0,i-4),i+3).filter(v=>Math.abs(v.size-l.size)<l.size*.12 &&
@@ -3203,7 +4908,7 @@ var PDFLayout = (() => {
       if(row.some(v=>/^©\s*(?:The )?Authors?(?:\(s\))? (?:19|20)\d{2}/.test(v.text)) &&
          row.some(v=>/permissions\.\w+|^DOI:\s*10\./i.test(v.text)))for(const v of row)v.identifier=true;
     }
-    if (header.some(l=>/^View Article Online$/i.test(l.text))) {
+    if (header.some(l=>/^(?:View Article Online(?:\s*\/.*)?|Dynamic Article Links.*)$/i.test(l.text))) {
       for (const [i,l] of header.entries()) {
         if (!/^Journal of$/i.test(l.text.trim()) || l.size<11) continue;
         const next=header[i+1];
@@ -3212,7 +4917,7 @@ var PDFLayout = (() => {
             /^([A-Z][\p{L}-]*\s*){1,5}$/u.test(next.text.trim())) l.identifier=next.identifier=true;
       }
     }
-    const banner = header.find(l => /contents lists available at\s*ScienceDirect/i.test(l.text));
+    const banner = header.find(l => /contents lists available at\s*(?:SciVerse\s+)?ScienceDirect/i.test(l.text));
     const homepage = header.find(l => /journal homepage\s*:/i.test(l.text));
     if (banner && homepage && homepage.rect[1] > banner.rect[3]) {
       for (const line of header) {
@@ -3297,18 +5002,29 @@ var PDFLayout = (() => {
         if (/requests for materials.*(?:addressed|sent) to/i.test(note) && note.includes("@"))
           for (const l of run) l.identifier=true;
       }
-      if(first.rect[1]<height*.54 || first.size>11 || captionLines.has(first) ||
-          !authorNames.test(FulltextText.plain(first.text).trim()))continue;
+      if(first.rect[1]<height*.54 || first.size>11 || captionLines.has(first))continue;
+      const heading=FulltextText.plain(first.text).trim();
+      // A byline may include job titles between the names and affiliation.
+      // For this form require both a statement of affiliation and an email.
+      const role=first.rect[1]>height*.68 && first.size<=10 && !first.tableCell && !first.rotation && !first.equation &&
+        /,\s*(?:research (?:assistant|associate|scientist)s?|(?:(?:assistant|associate) )?professors?)\b/i.exec(heading);
+      const staff=role && authorNames.test(heading.slice(0,role.index).replace(/\s+and\s+/g,", "));
+      if(!staff && !authorNames.test(heading))continue;
       const run=[first];let institution=false;
       for(const next of lines.slice(i+1,i+10)){
         const v=FulltextText.plain(next.text).trim(),prev=run.at(-1);
+        if(staff && (next.tableCell || next.rotation || next.equation ||
+            /^(?:fig(?:ure)?\.?|table|scheme|funding|acknowledg(?:e)?ments?)\b/i.test(v)))break;
         if(captionLines.has(next) || next.rect[1]<=prev.rect[1] ||
            next.rect[1]-prev.rect[3]>first.size*.95 || Math.abs(next.rect[0]-first.rect[0])>first.size*2.2 ||
            Math.abs(next.size-first.size)>first.size*.12 ||
            /^(?:abstract|introduction|references|keywords?|the orcid|doi\b)|\b(?:were|was|funded|supported)\b/i.test(v))break;
         run.push(next);
         if(/\b(?:university|institute|laboratory|school of|department of|research cent(?:er|re)|college of)\b/i.test(v))institution=true;
-        if(institution && (/\b\d{4,7}\b/.test(v) || FulltextText.withoutEmail(v)!==v)){
+        if(!institution)continue;
+        const mail=FulltextText.withoutEmail(v)!==v;
+        if(staff ? mail && /\b(?:is|are) (?:both )?with\b/i.test(run.map(l=>FulltextText.plain(l.text)).join(" ")) :
+            mail || /\b\d{4,7}\b/.test(v)){
           for(const l of run)l.identifier=true;
           break;
         }
@@ -3323,6 +5039,7 @@ var PDFLayout = (() => {
       // Contact addresses may wrap at a dot in a narrow sidebar. Neither
       // half should be sent to a provider or overwritten by a partial label.
       const previous = lines[index - 1];
+      markContactContinuations(lines,index,text,height,captionLines);
       if (!captionLines.has(line) && /^Journal of .{2,80} is copyrighted by\b/i.test(text)) {
         for(const next of lines.slice(index,index+4)){
           if(next!==line && (next.rect[1]<=line.rect[1] || next.rect[1]-line.rect[3]>line.size*3 ||
@@ -3383,6 +5100,25 @@ var PDFLayout = (() => {
         for(const next of lines.slice(index+1,index+10)){
           const last=rows.at(-1);
           if(licenseEnd(last.text))break;
+          // A short last line can align left, right, or centrally. A complete
+          // label and URL identify that line, never a paragraph above it.
+          if(ccLicenceLine.test(next.text.trim())) {
+            const sameLeft=Math.abs(next.rect[0]-margin)<=line.size*2;
+            const inset=next.rect[0]>margin+line.size*2 &&
+              (Math.abs(next.rect[2]-last.rect[2])<=line.size ||
+               Math.abs(next.rect[0]+next.rect[2]-last.rect[0]-last.rect[2])<=line.size*2);
+            const gap=next.rect[1]-last.rect[3];
+            if(captionLines.has(next) || !(sameLeft || inset) || gap< -line.size*.2 ||
+               gap>line.size*1.4 || Math.abs(next.size-line.size)>line.size*.15)break;
+            next.identifier=true;
+            for(let j=rows.length-1;j>=0;j--){
+              const part=rows[j];
+              const opening=j===0 && (publisherNotice || /^Licensee\s+[A-Z]+,/i.test(text));
+              if(captionLines.has(part) || !(opening || ccNoticeFragment(part.text)))break;
+              part.identifier=true;
+            }
+            break;
+          }
           // The CC badge can indent the first two lines. The remaining
           // lines still share the right margin and the final license URL.
           if(margin===line.rect[0] && /^This (?:work|article) is licensed under/i.test(text) &&
@@ -3393,12 +5129,18 @@ var PDFLayout = (() => {
           if(next.rect[1]<=last.rect[1] || next.rect[1]-last.rect[3]>line.size*1.4 ||
               Math.abs(next.size-line.size)>line.size*.15 || Math.abs(next.rect[0]-margin)>line.size*2 ||
               /^(?:abstract|keywords?|references|fig(?:ure)?\.? \d|table \d)/i.test(next.text))break;
+          if(/creativecommons\.org\/licenses\/$/i.test(last.text) &&
+              /^by[-a-z]*\/\d\.\d\/?\)?,\s+which permits\b.+\bproperly cited\.(?:\s*\[DOI:\s*10\.\d{4,9}\/\S*)?$/i.test(next.text)){
+            rows.push(next);
+            break;
+          }
           if(/creativecommons\.org\//i.test(last.text) &&
              !/^(?:licenses\/)?(?:by[-a-z]*\/)?\d\.\d\/?\)?\.?$/i.test(next.text))break;
           rows.push(next);
         }
-        if(rows.some(l=>/creativecommons\.org\//i.test(l.text)) ||
-           licenseEnd(rows.at(-1).text) && /Creative Commons Attribution/i.test(rows.map(l=>l.text).join(" "))){
+        const complete=rows.some(l=>/creativecommons\.org\//i.test(l.text)) ||
+          licenseEnd(rows.at(-1).text) && /Creative Commons Attribution/i.test(rows.map(l=>l.text).join(" "));
+        if(complete && !rows.some(l=>ccContainsQuantity(l.text))){
           for(const l of rows)l.identifier=true;
         }
       }
@@ -3440,9 +5182,30 @@ var PDFLayout = (() => {
         line.rect[1] > author.rect[1] && line.rect[1] - author.rect[3] < line.size &&
         /^(?:[A-Z]\.\s+[\p{L}-]+,\s*)+[A-Z]\.\s+[\p{L}-]+$/u.test(author.text) &&
         /^(?:School|Department|Institute|College|University|Faculty|Laboratory|Center|Centre)\b/.test(text);
-      const bottomAffil = line.rect[1] > height * 0.72 && (
-        /^<sup>\d<\/sup>\s*(?:College|School|Department|Institute|Laboratory|State Key|University|Faculty|Centre|Center|Key Lab|MOE)\b/i.test(line.text) ||
+      const bottomAffil = line.rect[1] > height * 0.65 && (
+        /^<sup>\d{1,2}<\/sup>\s*(?:College|School|Department|Institute|Laboratory|State Key|University|Faculty|Centre|Center|Key Lab|MOE)\b/i.test(line.text) ||
         /^(?:[A-Z][\p{L}.-]+(?:\s+[A-Z][\p{L}.-]+){1,2},\s*)+(?:and\s+[A-Z][\p{L}.-]+(?:\s+[A-Z][\p{L}.-]+){1,2},\s*)?(?:State Key|School|Department|College|University|Institute|Laboratory|Key Lab|Center|Centre)\b/u.test(text));
+      // Pillar 6c: Springer-style bottom-left numbered institutional affiliations
+      // (e.g., "1 Functional Materials and Components R&D Group, Korea / Institute ... 25440, Republic of Korea").
+      if (!bottomAffil && line.rect[1] > height * 0.65 && line.size > 0 && line.size <= 9.5 && !captionLines.has(line) &&
+          !line.identifier && /^(?:<sup>\d{1,2}<\/sup>|\d{1,2})\s+\p{Lu}/u.test(line.text)) {
+        const affRun = [line];
+        for (let k = index + 1; k < Math.min(lines.length, index + 5); k++) {
+          const nxt = lines[k], prv = affRun.at(-1);
+          if (nxt.rect[1] <= prv.rect[1] || nxt.rect[1] - prv.rect[3] > line.size * 1.1 ||
+              Math.abs(nxt.size - line.size) > line.size * 0.16 ||
+              Math.abs(nxt.rect[0] - line.rect[0]) > line.size * 3.2 ||
+              /^(?:<sup>\d{1,2}<\/sup>|\d{1,2})\s+\p{Lu}/u.test(nxt.text)) break;
+          affRun.push(nxt);
+        }
+        const joined = affRun.map(l => FulltextText.plain(l.text)).join(" ");
+        const hasOrg = /\b(?:University|Institute|Laboratory|Department|School|College|Academy|Cent(?:er|re)|R&D\s+Group|Research\s+Group|Division|Faculty)\b/i.test(joined);
+        const hasPlace = /\b\d{4,6}\b|\b(?:Republic of Korea|Korea|China|USA|United States|Japan|Germany|United Kingdom|UK|France|Canada|Australia|Sweden|Switzerland|Italy|Spain|India)\b/i.test(joined);
+        const hasVerb = /\b(?:was|were|measured|prepared|annealed|showed|investigated|obtained|found)\b/i.test(joined);
+        if (hasOrg && hasPlace && !hasVerb) {
+          for (const l of affRun) l.identifier = true;
+        }
+      }
       const institution=/\b(?:University|Universidade|Universidad|School of|Department of|Institutes? of|Instituto|Academy of|Laboratory|College of|Research Cent(?:re|er)|Faculty of|Collaborative Innovation Center)\b/i.test(text);
       const addressMarker=/^<sup>[a-z\d,†*]{1,6}<\/sup>\s*[\p{Lu}]/u.test(line.text);
       const wrappedAddress=institution && (author?.identifier && /^\[(?:[a-z]|\d)\]/i.test(author.text) ||
@@ -3454,7 +5217,8 @@ var PDFLayout = (() => {
           v.rect[1]>line.rect[1] && v.rect[1]-line.rect[3]<line.size && Math.abs(v.rect[0]-line.rect[0])<line.size &&
           /\b(?:University|Institute|Academy|Laboratory)\b.*(?:\d{4,7}\b|E-?mail)/i.test(v.text));
       const affilCue=!captionLines.has(line) && (institution || wrappedDivision ||
-          addressMarker && author?.identifier && /\b\d{5,7}\b/.test(text) && /\b(?:Range|Centre|Center|Station|Division)\b/.test(text)) &&
+          addressMarker && author?.identifier && /\b\d{5,7}\b/.test(text) &&
+            /\b(?:Range|Centre|Center|Station|Division|Corporation|Company|Limited|Inc|Ltd|GmbH)\b/.test(text)) &&
         (line.rect[1]<height*.45 || line.rect[1]>height*.69 || addressMarker && line.rect[1]>height*.57) &&
         (wrappedAddress || /^<sup>[^<]{1,8}<\/sup>/.test(line.text) ||
           (/[,，]/.test(text) && (/\b\d{4,7}\b/.test(text) || author?.identifier || /^(?:The )?(?:Key|State|National|Science and Technology|MOE|School|Department|Institute|Faculty|Laboratory|College|Center|Centre)\b/i.test(text)))) &&
@@ -3472,6 +5236,18 @@ var PDFLayout = (() => {
       // beneath it. This also keeps the author's original selection layer.
       if (affilCue && author && !captionLines.has(author) &&
           FulltextReading.soloByline(lines[index-2],author,line,height)) author.identifier=true;
+      // Two comma-separated names may be much narrower than the centred
+      // address below. Require initials / a byline marker and an address.
+      if(affilCue && author && !author.identifier && !captionLines.has(author) &&
+         author.rect[1]<height*.42 && author.size>=line.size && author.size<line.size*1.9 &&
+         line.rect[1]>=author.rect[3]-1 && line.rect[1]-author.rect[3]<line.size*2 &&
+         Math.abs(author.rect[0]+author.rect[2]-line.rect[0]-line.rect[2])<author.size*2 &&
+         /(?:\b\p{Lu}\.|[∗⁎*†‡]|<sup>)/u.test(author.text) &&
+         !nonAuthorProseRE.test(author.text) && !author.equation && !author.tableCell){
+        const names=author.text.replace(/<sup>[^<]{1,8}<\/sup>|[∗⁎*†‡]/gu,"").split(",");
+        if(names.length===2 && names.every(n=>/^(?:\p{Lu}[\p{L}.’'-]*\s+){1,3}\p{Lu}[\p{L}’'-]+$/u.test(n.trim())))
+          author.identifier=true;
+      }
       if (affilCue && author && !captionLines.has(author) && line.rect[1]>author.rect[1] &&
           line.rect[1]-author.rect[3]<line.size*2 && author.size<line.size*1.9 &&
           Math.abs(author.rect[0]-line.rect[0])<line.size*3 &&
@@ -3495,6 +5271,43 @@ var PDFLayout = (() => {
     if(new Set(navigation.map(l=>l.text)).size>=3 &&
         Math.max(...navigation.map(l=>l.rect[3]))-Math.min(...navigation.map(l=>l.rect[1]))<height*.09)
       for(const l of navigation)l.identifier=true;
+    for(let i=2;i+1<lines.length;i++){
+      const l=lines[i];
+      if(!l.identifier && l.rect[1]<height*.43 && !captionLines.has(l) &&
+         FulltextReading.repeatedByline(lines,i,height))l.identifier=true;
+    }
+    // A narrow rights notice can span several separate paragraphs and
+    // several link rectangles. Keep the publisher's text and links together.
+    for(let i=0;i<lines.length;i++){
+      const head=lines[i],em=head.size;
+      if(!em || em>10 || head.rect[1]>height*.72 || head.rotation || head.tableCell ||
+         captionLines.has(head) || !/^Original content from (?:this|the)\b/i.test(head.text))continue;
+      const notice=[];
+      for(let j=i;j<Math.min(lines.length,i+18);j++){
+        const l=lines[j],prev=notice.at(-1);
+        if(l.ocr || l.equation || l.tableCell || l.rotation || captionLines.has(l) ||
+           Math.abs(l.size-em)>em*.13 || Math.abs(l.rect[0]-head.rect[0])>em*1.55 ||
+           prev && (l.rect[1]-prev.rect[1]<em*.52 || l.rect[1]-prev.rect[3]>em*1.3))break;
+        notice.push(l);
+        if(!/\bDOI\.\s*$/i.test(l.text))continue;
+        const s=notice.map(v=>FulltextText.plain(v.text)).join(" ");
+        if(/\bCreative Commons\b/i.test(s) && /\b(?:licen[cs]e|attribution)\b/i.test(s))
+          for(const v of notice)v.identifier=true;
+        break;
+      }
+    }
+    FulltextReading.centeredContacts(lines,height,captionLines);
+    FulltextReading.publicationHistory(lines,height,captionLines);
+    FulltextReading.addressGroups(lines,height,captionLines);
+    FulltextReading.affiliationLabels(lines,height,captionLines);
+    FulltextReading.thanksProse(lines);
+    fundingContinuations(lines);
+    titleContinuations(lines,height);
+    if(!sideways){
+      contactPairs(lines,height,captionLines);
+      FulltextReading.publicationBylines(lines,height,captionLines);
+    }
+    publicationPanel(lines,height,captionLines,sideways);
   }
 
   function referenceMarker(text) {
@@ -3510,22 +5323,37 @@ var PDFLayout = (() => {
   function referenceLines(lines, width, height, continuation) {
     const kept = new Set();
     const heading = lines.find(line => FulltextText.isReferencesHeading(line.text));
-    const rows = lines.filter(line => !line.biography && line.rect[1] >= height * 0.036 && line.rect[3] <= height * 0.968)
+    // An explicit heading is a boundary in reading order. A numbered
+    // section above it must never borrow the authors, years or sequence
+    // numbers below it. The next column can begin higher than the heading.
+    const beforeHeading=line=>heading && line!==heading &&
+      line.rect[3]<=heading.rect[1]+Math.min(line.size,heading.size)*.2 &&
+      line.rect[0]<=heading.rect[0]+Math.max(heading.size*5,width*.12);
+    const rows = lines.filter(line => !line.biography && !beforeHeading(line) &&
+      line.rect[1] >= height * 0.036 && (line.rect[3] <= height * 0.968 ||
+        // Thin-set bibliographies can legitimately reach below the
+        // ordinary footer boundary. A year by itself is not sufficient.
+        line.rect[3] <= height*.99 && line.size<=10 &&
+        /[,.;].{1,64}\b\d{1,5}\s*[–—-]\s*\d{1,5}\s*\((?:18|19|20)\d{2}\)\.?\s*$/.test(line.text)))
       .map(line => {
         const text = FulltextText.plain(line.text).trim();
-        return { line, text, marker: referenceMarker(text) };
+        // In a bare-number list, a blurred initial can look like a
+        // digit: "2 8. Smith". Do not concatenate it to the index.
+        const split=heading && line.rect[1]>heading.rect[1] &&
+          /^([1-9]\d?)\s+\d\.\s+\p{Lu}[\p{L}'’-]+.*[,;].*\((?:18|19|20)\d\d\)/u.exec(text);
+        return {line,text,marker:split?{number:+split[1],format:"rsc"}:referenceMarker(text)};
       }).sort((a, b) => a.line.rect[1] - b.line.rect[1] || a.line.rect[0] - b.line.rect[0]);
     const markers = rows.filter(row => row.marker);
     const similarSize = (a, b) => a / b >= 0.80 && a / b <= 1.25;
     const nearTop = row => row.line.rect[1] <= height * 0.22;
     const endsSection = text => FulltextText.isReferencesHeading(text) ||
       /^(?:appendix(?:\s+[A-Z\d]+)?|supporting information|supplementary (?:material|information)|author contributions?|acknowledg(?:e)?ments?|conflicts? of interest|data availability statement|funding|disclaimer|publisher['’]s note)\s*[:.]?$/i.test(text) ||
-      /^(?:publisher['’]s note|acknowledg(?:e)?ments|author contributions?|additional information)\b/i.test(text) ||
+      /^(?:disclaimer(?:\s*\/\s*publisher['’]s note)?|publisher['’]s note|acknowledg(?:e)?ments|author contributions?|additional information|conflicts? of interest|data availability(?:\s+statement)?)\b/i.test(text) ||
       citationBox.test(text);
     // Some publishers have no heading, or centre it over the column. Recover
     // the bibliography by column, including continuations above its first
     // number. Require author/year evidence before accepting a bare sequence.
-    const evidence = text => /\b(?:18|19|20)\d{2}\b|doi\s*:|10\.\d{4,9}\/|\b[A-Z]\.(?:[A-Z]\.|[- ]?[A-Z][a-z]+)/u.test(text);
+    const evidence = text => /\b(?:18|19|20)\d{2}\b|doi\s*:|10\.\d{4,9}\/|(?<![°º])\b[A-Z]\.(?:[A-Z]\.|[- ]?[A-Z][a-z]+)/u.test(text);
     const anchors = [];
     for (const row of markers) {
       const { line, marker } = row;
@@ -3534,13 +5362,31 @@ var PDFLayout = (() => {
       const same = other => Math.abs(other.line.rect[0] - x) < line.size * 1.6 &&
         similarSize(other.line.size, line.size);
       if (anchors.some(a => same(a))) continue;
-      const entries = markers.filter(m => same(m) && m.marker.format === marker.format && m.line.rect[1] >= y);
+      // An unnumbered section boundary also terminates the local evidence
+      // window on pages without an explicit bibliography title.
+      const end=rows.find(m=>m.line.rect[1]>y && Math.abs(m.line.rect[0]-x)<=line.size*2.25 &&
+        endsSection(m.text))?.line.rect[1] ?? Infinity;
+      const entries = markers.filter(m => same(m) && m.marker.format === marker.format &&
+        m.line.rect[1] >= y && m.line.rect[1]<end);
       const numbered = entries.some(m => m.marker.number === marker.number + 1);
       const follows = heading && marker.number === 1 && y >= heading.rect[3] - line.size &&
         y < heading.rect[3] + line.size * 7 && heading.rect[0] >= x - line.size * 5 &&
         heading.rect[0] < x + width * 0.35;
       if (!numbered && !follows) continue;
-      const lane = rows.filter(m => m.line.rect[1] >= y && m.line.rect[0] >= x - line.size * 2.25 &&
+      // A sequence of detached right-aligned equation tags can look like
+      // a bibliography if evidence is borrowed from the next column.
+      // A split reference number has its author at the same baseline,
+      // close to the label and on this side of the gutter.
+      if(!follows && !heading && !continuation && marker.format==="(" &&
+         x>width*.33 && entries.every(m=>/^\(\s*\d+\s*\)$/.test(m.text)) &&
+         !entries.some(m=>rows.some(v=>v.line.rect[0]>=m.line.rect[2]-.2*line.size &&
+           v.line.rect[0]<m.line.rect[2]+line.size*1.5 && Math.abs(m.line.rect[3]-v.line.rect[3])<line.size*.4 &&
+           /\p{L}{2}/u.test(v.text))) &&
+         entries.filter(m=>rows.some(v=>v.line.rect[2]<x && v.line.rect[0]>x-.54*width &&
+           v.line.rect[3]>=m.line.rect[1]-1.6*line.size && v.line.rect[1]<=m.line.rect[3]+line.size &&
+           (v.line.equation || /[=∂∇≤≥∫√]|<su[bp]>/u.test(v.line.text) ||
+             v.line.size<.8*line.size && !/\s/.test(v.text)))).length>=2)continue;
+      const lane = rows.filter(m => m.line.rect[1] >= y && m.line.rect[1]<end && m.line.rect[0] >= x - line.size * 2.25 &&
         m.line.rect[0] <= x + line.size * 5 && similarSize(m.line.size, line.size));
       const nextColumn = heading && marker.number > 1 && x > heading.rect[0] + width * 0.12 &&
         markers.some(m => m.marker.format === marker.format && m.marker.number === marker.number - 1 &&
@@ -3549,10 +5395,71 @@ var PDFLayout = (() => {
         (numbered && lane.slice(0, 16).filter(m => evidence(m.text)).length >= 3 &&
         (marker.format === "[" || continuation || heading || entries.length >= 4))) anchors.push(row);
     }
+    // Author–year lists can start below the heading, continue at the
+    // top of the next column and run onto the next page without a single
+    // numbered marker. Verify a lane by surname, year, hanging indent
+    // and uniform leading. A year in ordinary prose is never an anchor.
+    // A key such as "1985Kös:" may replace the surname. On a page
+    // without a heading require multiple keys, years in the entries and
+    // the same hanging-indent evidence as an ordinary bibliography.
+    const datedKey=/^(?:18|19|20)\d{2}\p{Lu}[\p{L}\p{M}]{1,7}:\s*\p{Lu}/u;
+    const keyPage=!anchors.length && rows.filter(m=>datedKey.test(m.text)).length>=3;
+    if(!anchors.length && (heading || continuation?.format==="author-year" || keyPage)){
+      const byline=/^(?:(?:van|von|de|del|da)\s+)?\p{Lu}[\p{L}\p{M}’'.‐-]{1,38}(?:\s+[\p{L}\p{M}’'‐-]{2,24})?,\s*\p{Lu}\./u;
+      const year=/\b(?:18|19|20)\d{2}(?:[a-f]|[–-]\d{2,4})?[.,)]/;
+      const anchor=s=>datedKey.test(s) || (heading || continuation?.format==="author-year") && byline.test(s);
+      const names=rows.filter(m=>!m.marker && anchor(m.text) && m.line.size>3);
+      // Visit the column under the heading before any higher column
+      // to its right. Retain top-to-bottom order within each column.
+      if(heading){
+        const nextColumn=m=>Number(m.line.rect[0]>heading.rect[0]+width*.27);
+        names.sort((a,b)=>nextColumn(a)-nextColumn(b));
+      }
+      const supported=[];
+      for(const first of names){
+        const [x,y]=first.line.rect,em=first.line.size;
+        if(supported.some(z=>Math.abs(z.x-x)<em) || first.line.rotation ||
+           heading && !supported.length && (y<heading.rect[3]-.2*em ||
+             y>heading.rect[3]+heading.size*5 || Math.abs(heading.rect[0]-x)>width*.29) ||
+           (!heading || supported.length) && !nearTop(first) ||
+           !heading && !keyPage && !similarSize(continuation.size,em))continue;
+        const lane=rows.filter(m=>m.line.rect[0]>=x-.5*em && m.line.rect[0]<x+em*4.2);
+        const group=[];
+        let anchors=0,indents=0,bottom=y;
+        for(const m of lane.slice(lane.indexOf(first))){
+          const l=m.line,dx=l.rect[0]-x;
+          if(l.rect[1]-bottom>em*1.82 || Math.abs(l.size-em)>em*.16 || endsSection(m.text) ||
+             l.rotation || l.tableCell || l.equation || /^(?:fig(?:ure)?\.?|table)\s*\d/i.test(m.text))break;
+          if(dx<.62*em && anchor(m.text))anchors++;
+          else if(dx>=.62*em)indents++;
+          else if(dx<.62*em && !year.test(m.text) && !l.identifier)break;
+          group.push(m);
+          bottom=l.rect[3];
+        }
+        if(anchors<2 || indents<2 || group.filter(m=>year.test(m.text)).length<2)continue;
+        if(!heading || supported.length){
+          let top=y;
+          for(const m of lane.slice(0,lane.indexOf(first)).reverse()){
+            const l=m.line;
+            if(top-l.rect[3]>em*1.45 || l.rect[0]<x+em*.65 || l.identifier || l.rotation ||
+                Math.abs(l.size-em)>em*.15 || endsSection(m.text))break;
+            group.unshift(m);
+            top=l.rect[1];
+          }
+        }
+        supported.push({x,em,group});
+      }
+      if(supported.length){
+        for(const z of supported)for(const m of z.group)kept.add(m.line);
+        return {kept,continuation:{format:"author-year",size:supported[0].em}};
+      }
+    }
     if (heading && !anchors.length) {
       const first = rows.find(m => m.line.rect[1] >= heading.rect[3] && m.line.rect[1] <= heading.rect[3] + heading.size * 4 &&
         Math.abs(m.line.rect[0] - heading.rect[0]) < heading.size * 2 && evidence(m.text));
-      if (first && rows.filter(m => m.line.rect[1] >= first.line.rect[1] && evidence(m.text)).length >= 3) {
+      const minEvidence = /^(?:further|additional)\s+reading\b|^supplementary\s+references\b/i.test(FulltextText.plain(heading.text).trim()) &&
+        first?.marker?.format === "[" ? 1 : 3;
+      if (first && rows.filter(m => m.line.rect[1] >= first.line.rect[1] && evidence(m.text)).length >= minEvidence) {
         anchors.push(first);
         const right = rows.find(m => m.line.rect[0] > first.line.rect[2] && similarSize(m.line.size, first.line.size) &&
           m.line.rect[1] >= heading.rect[1] - heading.size && evidence(m.text));
@@ -3704,7 +5611,7 @@ var PDFLayout = (() => {
   }
 
   function pageText(chars, view, width, height, unit, previousReferences, isBoxVisible, capture, ink) {
-    const directions = new Map([[0, []]]), blocks = [], unplaced = [];
+    const directions = new Map([[0, []]]), blocks = [], unplaced = [], tableFrames = [];
     let continuation, horizontalLines = [], refLinesList = [];
     let unsupported = "";
     function finishUnsupported() {
@@ -3749,11 +5656,14 @@ var PDFLayout = (() => {
       }
       const frameHeight = bounds[3] - bounds[1];
       if(!quarter) {
+        FulltextReading.reconcileSlots(lines,ink);
         lines=FulltextReading.mergePowers(lines,ink?.marks);
         FulltextReading.inlineFractions(lines,ink);
         FulltextReading.inlineAccents(lines,ink?.marks,ink?.rules);
+        lines=FulltextReading.framedRows(lines,ink,width);
       }
-      markPublicationIdentifiers(lines, frameHeight);
+      if(!quarter)preserveLegendKeys(lines,ink?.legendMarks);
+      markPublicationIdentifiers(lines, frameHeight,quarter);
       let references = new Set();
       if (!quarter) {
         const section = referenceLines(lines, width, height, previousReferences);
@@ -3762,8 +5672,19 @@ var PDFLayout = (() => {
       }
       if (!quarter && typeof FulltextPrintedMath !== "undefined")
         lines=FulltextPrintedMath.splitTags(lines,references,width);
-      if(!quarter && ink)FulltextReading.ruledLists(lines,width,ink);
-      const oriented = groupsForPage(lines, bounds[2] - bounds[0], frameHeight, references);
+      if(!quarter){
+        lines=FulltextReading.contentsRows(lines,references);
+        FulltextReading.ruledLists(lines,width,ink);
+      }else FulltextReading.rotatedTables(lines,bounds[2]-bounds[0]);
+      const oriented = groupsForPage(lines, bounds[2] - bounds[0], frameHeight, references, undefined, quarter,ink);
+      if(quarter && lines.some(l=>/^table\s+(?:S?\d+|[IVX]+)\b/i.test(l.text))){
+        // The rest of the page stays in display coordinates. A side
+        // table alone also needs its local baselines to match the
+        // renderer's encoded glyphs, including individual subscripts.
+        const cells=lines.filter(l=>l.tableCell && !l.ocr && l.rect && l.glyphBoxes?.length)
+          .map(line=>({line,box:displayRect(line.rect,inverse)}));
+        if(cells.length)tableFrames.push({local,cells});
+      }
       if (!quarter) {
         FulltextReading.inlineFractions(lines,ink,true);
         horizontalLines = lines;
@@ -3773,6 +5694,9 @@ var PDFLayout = (() => {
       for (const block of oriented) {
         if (quarter) {
           block.rotation = quarter * 90;
+          // Glyph boxes stay in the local reading frame. Map annotations
+          // to that same frame before looking up their text.
+          block.inlineFrame = local;
           block.rect = displayRect(block.rect, inverse);
           block.box = displayRect(block.box, inverse);
           for (const line of block.lines) {
@@ -3783,10 +5707,32 @@ var PDFLayout = (() => {
         blocks.push(block);
       }
     }
-    return { blocks, unplaced, continuation, lines: horizontalLines, refLines: refLinesList };
+    return { blocks, unplaced, continuation, lines: horizontalLines, refLines: refLinesList, tableFrames };
   }
 
-  async function pageInkChecker(page, win, viewport) {
+  // PDF.js may need to draw a clipped page twice after extracting the
+  // character list. A vector figure alone can contain megabytes of
+  // drawing instructions. Read the *compressed* sizes without inflating
+  // streams or expanding arbitrary subresources. Ordinary pages keep
+  // their short timeout. Large pages still have a finite upper bound.
+  function pageBudget(source){
+    const base=30000;
+    try{
+      const content=source?.node?.Contents?.();
+      if(!content)return base;
+      const bytes=o=>Number.isSafeInteger(o?.contents?.length)&&o.contents.length>0?o.contents.length:0;
+      let size=bytes(content);
+      if(!size && typeof content.lookup==="function" && typeof content.size==="function"){
+        const count=content.size();
+        if(!Number.isSafeInteger(count)||count<0)return base;
+        for(let i=0;i<Math.min(count,2048)&&size<8*1048576;i++)size+=bytes(content.lookup(i));
+      }
+      if(size<512*1024)return base;
+      return Math.min(120000,base+15000*Math.ceil(size/1048576));
+    }catch{return base;}
+  }
+
+  async function pageInkChecker(page, win, viewport, session) {
     const w = Math.ceil(viewport.width), h = Math.ceil(viewport.height);
     const full = win.document.createElement("canvas"), clean = win.document.createElement("canvas");
     try {
@@ -3810,9 +5756,12 @@ var PDFLayout = (() => {
             return typeof op === "number" ? !skip.has(op) : true;
           }, win);
         }
+        session?.check();
         const task = Cu.waiveXrays(page.render(params));
         if (filter) taskOperators = task._internalRenderTask?.operatorList?.fnArray;
-        await task.promise;
+        if(session)session.inkTask=task;
+        try{await task.promise;}
+        finally{if(session?.inkTask===task)delete session.inkTask;}
       }
       await draw(ctx, false);
       await draw(noText, true);
@@ -3883,6 +5832,8 @@ var PDFLayout = (() => {
   function disposePreview(session) {
     if (!session || session.closed) return;
     session.closed = true;
+    try { session.inkTask?.cancel?.(); } catch {}
+    delete session.inkTask;
     try { session.detach?.(); } catch {}
     try { session.reader?.uninit(); } catch {}
     try { session.browser?.remove(); } catch {}
@@ -3924,6 +5875,7 @@ var PDFLayout = (() => {
     const referenceTails = new Map();
     return {
       close, pageCount: sourcePages, get pdf() { return current.pdf; }, get win() { return current.win; },
+      get sourceView() { return current.reader?._internalReader?._primaryView; },
       async restore(layout, index, force = false) {
         if (force || current.closed || !current.browser.isConnected) await reopen();
         if (generation === layout.generation) return;
@@ -3936,11 +5888,12 @@ var PDFLayout = (() => {
         Object.assign(layout, { page, win, generation });
       },
       async page(index) {
+        const budget=pageBudget(sources[index]);
         for (let attempt = 0; attempt < 2; attempt++) {
           check();
           const session = current;
           try {
-            const layout = await FulltextScheduler.bounded(() => this.read(index, session), 30000, () => {
+            const layout = await FulltextScheduler.bounded(() => this.read(index, session), budget, () => {
               session.check();
               if (!session.browser.isConnected) throw new Error("临时阅读器已关闭。");
             });
@@ -3975,37 +5928,49 @@ var PDFLayout = (() => {
         const rawChars = normalizeReaderFlow(JSON.parse(JSON.stringify(data.chars)));
         session.phase = "分析字体和图形";
         const { chars, hasClip, hasRaster, mathInk:capturedInk } = await visibleChars(page, win, viewport, rawChars, operatorCodes, type3Codes(sources[index]));
+        if(typeof FulltextVerification!=="undefined")
+          await FulltextVerification.relations(chars,page,win,viewport,displayRect,capturedInk,()=>session.check());
         let mathInk=capturedInk;
         session.check();
         session.phase = "检查文字可见区域";
         const capture = job?.ocr && job.ocr.mode !== "native" ? { hasRaster } : null;
-        const inkCheck = hasClip || (capture && hasRaster && chars.length) ? await pageInkChecker(page, win, viewport) : null;
+        const inkCheck = hasClip || (capture && hasRaster && chars.length) ? await pageInkChecker(page, win, viewport, session) : null;
         session.check();
         session.phase = "分析分栏";
         const width = viewport.width, height = viewport.height;
         const transform = Array.from(viewport.transform);
         // Document layout is read in original page order, before network work.
-        const { blocks, unplaced, continuation, lines, refLines } = pageText(chars, transform, width, height, page.userUnit,
+        const { blocks, unplaced, continuation, lines, refLines, tableFrames } = pageText(chars, transform, width, height, page.userUnit,
           referenceTails.get(index - 1), inkCheck, capture, mathInk);
         // Per-glyph baselines are only needed near numbered displays.
         // Do not retain an extra text layer for every page of a batch.
         if(mathInk) {
           if(mathInk.tableGlyphs)mathInk.tableGlyphs=mathInk.tableGlyphs.filter(g=>
-            lines.some(l=>l.tableCell && l.rect && g.t>=l.rect[1]-3 && g.b<=l.rect[3]+3 &&
-              g.x>=l.rect[0]-9 && g.r<=l.rect[2]+9));
+            lines.some(l=>l.tableCell && l.rect && g.t>=l.rect[1]-3.6 && g.b<=l.rect[3]+3.6 &&
+              g.x>=l.rect[0]-9 && g.r<=l.rect[2]+9) ||
+            (/^\p{Script=Greek}$/u.test(g.c) &&
+              lines.some(l=>l.tableCell && l.rect && Math.abs(l.rect[0]-g.x)<6 && l.rect[3]<g.t && g.t-l.rect[3]<36) &&
+              lines.some(l=>l.tableCell && l.rect && Math.abs(l.rect[0]-g.x)<6 && l.rect[1]>g.b && l.rect[1]-g.b<36) &&
+              !lines.some(l=>l.rect && g.r>l.rect[0]-2 && g.x<l.rect[2]+2 && g.b>l.rect[1]-1 && g.t<l.rect[3]+1)));
           const tags=lines.filter(l=>l.rect && (/^\s*\(\s*(?:\d+[a-z]?)?\s*\)\s*$/i.test(l.text) ||
+            !l.identifier && !l.tableCell && (l.equation || /^\s*[(（]/.test(l.text)) &&
+              globalThis.FulltextScience?.tag?.(l.text) ||
             !l.identifier && !l.tableCell && (l.equation && /[=≈≜⇌→↔∝]/.test(l.text) ||
               /\([α-ωΑ-Ω]\s*=.*[√\u0305]/u.test(l.text))));
+          // In aligned multi-line displays the number may be printed beside
+          // the last line. Include the full clipped frame above such tags.
+          const floors=tags.map(({rect:r})=>Math.min(r[1]-65,...mathInk.frames.filter(f=>
+            f[3]>=r[1]-8 && f[3]<=r[3]+18 && f[0]<=r[2] && f[1]>=r[1]-106).map(f=>f[1]-2)));
           mathInk.print=mathInk.printOverflow || !tags.length || tags.length>100 ? [] :
-            mathInk.print.filter(([,,y])=>tags.some(({rect:r})=>y>r[1]-65 && y<r[3]+36));
+            mathInk.print.filter(([,,y])=>tags.some(({rect:r},i)=>y>floors[i] && y<r[3]+36));
           for(const index of Object.keys(mathInk.outlines)){
             const [,,y,,Y]=mathInk.marks[index];
-            if(!tags.some(({rect:r})=>y<=r[3]+40 && Y>=r[1]-65))delete mathInk.outlines[index];
+            if(!tags.some(({rect:r},i)=>y<=r[3]+40 && Y>=floors[i]))delete mathInk.outlines[index];
           }
           if(!mathInk.print.length){mathInk.faces=[];mathInk.rules=[];mathInk.outlines={};}
           if(!compactPlotMarks(mathInk,tags))mathInk=undefined;
         }
-        return { page, win, width, height, transform, unplaced, blocks, lines, refLines, generation, continuation, capture, mathInk,
+        return { page, win, width, height, transform, unplaced, blocks, lines, refLines, generation, continuation, capture, mathInk, tableFrames,
           hasText: chars.some(g => g.c?.trim()) };
       }
     };
@@ -4019,7 +5984,21 @@ var PDFLayout = (() => {
       const delta = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
       if (delta > best) { best = delta; rgb = [a[i], a[i + 1], a[i + 2]]; }
     }
-    return rgb ? "rgb(" + rgb.join(",") + ")" : undefined;
+    if (!rgb) return;
+    // A printer may turn light foregrounds black to save ink. That
+    // assumes bare paper. Here the bitmap underneath is also printed.
+    // Keep light paint only when the original background supports it.
+    let reverse=false;
+    if (rgb[0]*.299+rgb[1]*.587+rgb[2]*.114>165) {
+      let dark=0, samples=0;
+      const step=4*Math.max(1,Math.floor(width*height/400));
+      for(let i=0;i<b.length;i+=step) {
+        samples++;
+        if(b[i]*.299+b[i+1]*.587+b[i+2]*.114<138)dark++;
+      }
+      reverse=dark>samples/2;
+    }
+    return { color:"rgb(" + rgb.join(",") + ")", reverse };
   }
 
   // PDF.js can suppress native text paint commands but it cannot remove
@@ -4170,9 +6149,77 @@ var PDFLayout = (() => {
     return true;
   }
 
-  async function background(layout, blocks, job, linkRects = null, native = null) {
+  // An accent encoded as a separate text glyph can lie wholly outside
+  // the base digit's line box. Compare the narrow strip against the
+  // text-free rendering. Restore just a single thin stroke, leaving any
+  // original vector art on that rendering intact.
+  function clearDetachedBar(ctx,paper,scale,[x,y,r,em]) {
+    const l=Math.floor((x-.04*em)*scale),t=Math.floor((y-.79*em)*scale);
+    const w=Math.ceil((r+.04*em)*scale)-l,h=Math.ceil((y-.37*em)*scale)-t;
+    if(l<0 || t<0 || w<4 || h<3 || l+w>ctx.canvas.width || t+h>ctx.canvas.height)return;
+    const full=ctx.getImageData(l,t,w,h).data,clean=paper.getImageData(l,t,w,h).data;
+    let left=w,top=h,right=-1,bottom=-1,count=0;
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+      const p=(j*w+i)*4;
+      if(clean[p]+clean[p+1]+clean[p+2]-full[p]-full[p+1]-full[p+2]<90)continue;
+      left=Math.min(left,i);right=Math.max(right,i);
+      top=Math.min(top,j);bottom=Math.max(bottom,j);count++;
+    }
+    const width=right-left+1,height=bottom-top+1;
+    if(width<em*scale*.25 || Math.abs(left+right+1-w)>.23*em*scale ||
+        height>Math.ceil(.12*em*scale) || count<.65*width*height || top<1 || bottom>=h-1)return;
+    ctx.drawImage(paper.canvas,l,t+top-1,w,height+2,l,t+top-1,w,height+2);
+  }
+
+  // Neighbouring lines can have overlapping font boxes. A subsequent
+  // drawImage from the text-free page would paint vector rules back over
+  // an already cleaned line. Defer removal until all those copies finish.
+  function finishDecorations(ctx,paper,scale,lines,ink) {
+    if(!lines.length)return;
+    // OCR and column analysis may have joined another physical fraction
+    // since the first reading pass. Check the actual rows being replaced.
+    if(ink)FulltextReading.inlineFractions(lines,ink,true);
+    const pad=.6/scale;
+    for(const line of lines){
+      for(const rect of line.bitmapRects||[])eraseInlineGlyph(ctx,paper,scale,rect);
+      for(const mark of line.detachedBars||[])clearDetachedBar(ctx,paper,scale,mark);
+      for(const bounds of [line.ruleRects,line.accentRects]){
+        for(const [l,t,r,b] of bounds||[])
+          eraseInlineGlyph(ctx,paper,scale,[l-pad,t-pad,r+pad,b+pad]);
+      }
+    }
+    // Pillar 5 fallback: erase isolated tiny parallel double-bond strokes strictly
+    // interior to replaced ordinary prose lines so un-decoded C=O rules never ghost over text.
+    const rules = ink?.rules;
+    if (Array.isArray(rules) && rules.length >= 2) {
+      for (const line of lines) {
+        if (!line?.rect || line.equation || line.tableCell || line.identifier || line.rotation) continue;
+        const em = line.size || 8, [lx0, ly0, lx1, ly1] = line.rect;
+        const interior = rules.filter(r => r && r.length >= 3 &&
+          r[0] > lx0 + em * 0.25 && r[2] < lx1 - em * 0.25 &&
+          r[2] - r[0] >= 1.2 && r[2] - r[0] < em * 1.3 &&
+          r[1] > ly0 + em * 0.08 && r[1] < ly1 - em * 0.08);
+        if (interior.length < 2) continue;
+        for (let i = 0; i < interior.length; i++) {
+          for (let j = i + 1; j < interior.length; j++) {
+            const a = interior[i], b = interior[j];
+            const dy = Math.abs(b[1] - a[1]);
+            if (dy >= em * 0.06 && dy <= em * 0.45 &&
+                Math.abs(a[0] - b[0]) <= em * 0.22 && Math.abs(a[2] - b[2]) <= em * 0.22) {
+              const x0 = Math.min(a[0], b[0]) - pad, x1 = Math.max(a[2], b[2]) + pad;
+              const y0 = Math.min(a[1], b[1]) - Math.max(a[3] || 0.5, 0.8) - pad;
+              const y1 = Math.max(a[1], b[1]) + Math.max(b[3] || 0.5, 0.8) + pad;
+              eraseInlineGlyph(ctx, paper, scale, [x0, y0, x1, y1]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  async function background(layout, blocks, job, linkRects = null, native = null, checkInk = null, onCancel = null) {
     const { win, page, width, height } = layout;
-    const preserveMath=layout.displayLines?.size;
+    const preserveMath=layout.displayLines?.size || layout.displayBands?.length || layout.mathInk?.marks?.length || layout.mathInk?.tableGlyphs?.length;
     const scale = Math.min(preserveMath ? 3.5 : 2.5, Math.sqrt(5_000_000 / width / height));
     const viewport = page.getViewport(Cu.cloneInto({ scale }, win));
     const full = win.document.createElement("canvas"), clean = win.document.createElement("canvas");
@@ -4210,6 +6257,10 @@ var PDFLayout = (() => {
             const op=render?.operatorList?.fnArray[index];
             if(op===ops.paintFormXObjectBegin) formDepth++;
             else if(op===ops.paintFormXObjectEnd) formDepth=Math.max(0,formDepth-1);
+            else if(!formDepth && op===ops.constructPath && native.capture.outline){
+              const args=render.operatorList.argsArray[index];
+              if(args?.[0]===ops.stroke)native.capture.outline(render.gfx,args,viewport.scale);
+            }
             else if(op===ops.showText) {
               native.capture(render.gfx,render.operatorList.argsArray[index][0],viewport,{point,multiply,inverse},formDepth>0);
             }
@@ -4218,8 +6269,13 @@ var PDFLayout = (() => {
         }
         task = Cu.waiveXrays(page.render(params));
         if (filter) taskOperators = task._internalRenderTask?.operatorList?.fnArray;
+        // A timed-out PDF.js task can still resolve after a reader restart.
+        // Stop it before it can erase ink or update the next attempt's blocks.
+        let cancelled = false;
+        onCancel?.(() => { cancelled = true; task.cancel?.(); });
         await task.promise;
         job.check();
+        if (cancelled) throw new Error("页面绘制已中止。");
       }
       await draw(ctx, false);
       const needNoText = native?.restore || (Array.isArray(linkRects) && linkRects.length > 0) ||
@@ -4229,6 +6285,7 @@ var PDFLayout = (() => {
         ? sampleLinkStyles(ctx, noText, full.width, full.height, scale, linkRects)
         : null;
       const eraseBounds=FulltextReading.erasureBounds(layout,blocks);
+      const replacedLines=new Set();
       // Start with the complete page. Restore a text-free rendering only in
       // the lines being replaced, retaining figure labels, rules and shading.
       for (const block of blocks) {
@@ -4241,6 +6298,7 @@ var PDFLayout = (() => {
           if (w > 0 && h > 0) {
             if(block.imprint) {
               const im=block.imprint;
+              if(im.selectionOnly)continue;
               im.vectorRules=plainRules(noText,x,y,w,h,scale,im.rules,im.art);
               // Unexplained ink can be a graph, a background, or an
               // unrecognised operator. Never erase an uncertain diagram.
@@ -4269,31 +6327,26 @@ var PDFLayout = (() => {
             block.color ||= ink;
             continue;
           }
-          if (!block.color) block.color = inkColor(ctx, noText, x, y, w, h);
-          ctx.drawImage(clean, x, y, w, h, x, y, w, h);
-          // Fraction bars and radical overlines are independent vector
-          // strokes. Clear only the rules consumed by translated prose.
-          for (const [l,t,r,b] of line.ruleRects||[]) {
-            const x0=Math.max(0,Math.floor(l*scale)-1),y0=Math.max(0,Math.floor(t*scale)-1);
-            const x1=Math.min(full.width,Math.ceil(r*scale)+1),y1=Math.min(full.height,Math.ceil(b*scale)+1);
-            if (x1>x0 && y1>y0) eraseScanLine(ctx,x0,y0,x1-x0,y1-y0);
+          if (!block.color) {
+            const paint=inkColor(ctx,noText,x,y,w,h);
+            if(paint){
+              block.color=paint.color;
+              if(paint.reverse)block.reverseInk=true;
+            }
           }
+          ctx.drawImage(clean, x, y, w, h, x, y, w, h);
+          replacedLines.add(line);
           if (line.initialRect) {
             const [l,t,r,b] = line.initialRect;
             const x0 = Math.max(0, Math.floor(l*scale)-1), y0 = Math.max(0, Math.floor(t*scale)-1);
             const iw = Math.ceil(r*scale)+1-x0, ih = Math.ceil(b*scale)+1-y0;
             ctx.drawImage(clean,x0,y0,iw,ih,x0,y0,iw,ih);
           }
-          // Image glyphs survive the text-free rendering. Clear only the
-          // decoded symbols whose containing prose was actually replaced.
-          for (const rect of line.bitmapRects || []) eraseInlineGlyph(ctx,noText,scale,rect);
-          for (const [l,t,r,b] of line.accentRects || []) {
-            const e=.45/scale;
-            eraseInlineGlyph(ctx,noText,scale,[l-e,t-e,r+e,b+e]);
-          }
         }
       }
       native?.restore?.(ctx,clean,scale);
+      finishDecorations(ctx,noText,scale,[...replacedLines],layout.mathInk);
+      checkInk?.(ctx,scale);
       const png = full.toDataURL("image/png");
       let image = png;
       if (png.length >= 1050000) {
@@ -4310,10 +6363,11 @@ var PDFLayout = (() => {
   const typesetter = (...args) => FulltextTypesetter.typesetter(...args);
 
   return {
-    openSource, background, typesetter, groupsForPage, markPublicationIdentifiers, referenceLines, subsetUnicode, texMinus, type3Codes, legacyGlyph, legacyBodySlot,
+    openSource, background, typesetter, groupsForPage, markPublicationIdentifiers, referenceLines, encodingOf, subsetUnicode, texMinus, type3Codes, legacyGlyph, legacyBodySlot, publisherMark,
     _test: {
-      fontGlyphCodes, legacyGlyph, joinedSymbols, decodeGlyphName, piEncodingEntries, extensionShape, bitmapMinus, isMathExtFont, isMathFont, inlineMath, insertGreek, insertPrintedRuns, outlineChar, inlineOutlines, inlineBitmaps,
-      mathPath, tablePath, compactPlotMarks, lineText, normalizeReaderFlow, linesForPage, joinMeasurementLines, groupsForPage, markPublicationIdentifiers, referenceLines, pageText, chromaticInkColor, eraseInlineGlyph
+      flippedRule,contactPairs,
+      pageBudget, disposePreview, pageInkChecker, inkColor, fontGlyphCodes, pairedNoteMarks, legendKey, preserveLegendKeys, advComparison, legacyGlyph, joinedSymbols, digitBars, decodeGlyphName, piEncodingEntries, extensionShape, bitmapMinus, isMathExtFont, isMathFont, inlineMath, insertGreek, insertPrintedRuns, outlineChar, quotientSlash, inlineOutlines, inlineBitmaps,
+      mathPath, tablePath, compactPlotMarks, lineText, collapseOverprints, inlineFragments, bracketedPowers, normalizeReaderFlow, linesForPage, joinMeasurementLines, groupsForPage, markPublicationIdentifiers, referenceLines, pageText, chromaticInkColor, eraseInlineGlyph, clearDetachedBar, finishDecorations, bylineStar
     }
   };
 })();

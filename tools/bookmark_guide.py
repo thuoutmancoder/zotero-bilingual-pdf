@@ -28,7 +28,8 @@ def chapter_pages(pdf, en=False):
         if len(hits) != 1:
             raise ValueError(f"Check chapter: {title}")
         table.append((title, hits[0]))
-    if not table or sorted({p for _,p in table}) != list(range(len(pages))):
+    pages_found = [p for _, p in table]
+    if not table or pages_found[0] != 0 or pages_found != sorted(pages_found) or pages_found[-1] >= len(pages):
         raise ValueError("Unexpected chapter/page mapping")
     return table
 

@@ -112,7 +112,7 @@ test("Resolution verifies OS, architecture, engine descriptor and local Python b
 
 test("Reader flow repairs vertical superscript stacks without merging columns, rotated or legacy text",()=>{
   const {context:c,include}=runtime();
-  include("fonts","inline-math","text","reading","layout");
+  include("science","math-document","scientific-spans","paragraphs","line-breaker","vision","fonts","inline-math","text","reading","layout");
   const flow=c.PDFLayout._test.normalizeReaderFlow;
   const glyph=(v,x,y,opts={})=>({c:v,fontName:"Scientific",fontSize:6,baseline:y,rotation:0,
     rect:[x,y-1,x+3,y+5],sub:false,sup:false,...opts});
@@ -157,7 +157,7 @@ test("Async credential storage serializes concurrent changes and never reuses a 
   c.Cc["@mozilla.org/login-manager/loginInfo;1"]={createInstance:()=>({
     init(origin,_,httpRealm,username,password){Object.assign(this,{origin,httpRealm,username,password});}
   })};
-  include("providers");
+  include("vision","providers");
   const ui=c.FulltextProviders.ui;
   const fields={url:"https://example.org/v1",key:"dummy",from:"auto",to:"zh-CN",model:"sample",region:""};
   const one=ui.save("openai",fields);
@@ -198,7 +198,7 @@ function simulatedDriver(engine="paddle") {
       stderr:{readString:async()=>""},
       stdin:{write:async data=>{writes.push(data);}},
       stdout:{
-        readUint32:async()=>{if(state.failCPU)throw Error("driver exited");return 250;},
+        readUint32:async()=>{if(state.failCPU)throw Error("driver exited");return state.read?.()??250;},
         readJSON:async()=>({regions:[{}],engine,device:"CPU",...state.report,
           structure:{devices:{det:"CPU",rec:"CPU",formula:state.formula},rows:[[[.1,.1,.2,.2],.95,"magnetic"]],
             formulas:state.malformed?[]:[[[.2,.4,.8,.6],"P=a+b"]]}})
@@ -301,6 +301,60 @@ test("Only active CPU stages are accepted, including old workers with empty OCR 
   state.malformed=false;state.report={regions:[]};
   await assert.rejects(api.ui.testStructure(),/不完整/);
   api.close();
+});
+// Fire the actual scheduler's deadline while the private CPU pipe is
+// reading. A late answer from that worker must never reach another page.
+function localDeadlines(count, cancel=false) {
+  const sim=simulatedDriver("onnx"), c=sim.context;
+  const saved=c.ChromeUtils.importESModule;
+  let expire;
+  c.ChromeUtils.importESModule=uri=>uri.endsWith("/Timer.sys.mjs")?{
+    setTimeout(fn,ms){ if(ms>300)expire=fn; return fn; },
+    clearTimeout(){}
+  }:saved(uri);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,"../src/scheduler.js"),"utf8"),c);
+  sim.state.read=()=>{
+    if(count--<=0)return 250;
+    sim.state.cancel=cancel;
+    expire();
+    return 250;
+  };
+  return sim;
+}
+test("a stalled CPU worker is replaced once and the next frame keeps local analysis",async()=>{
+  const {api,starts,ended,writes,job}=localDeadlines(1);
+  const j=job(),reader=api.open(j);
+  await reader.inspect({sample:"AA==",width:120,height:160},1,2);
+  await reader.inspect({sample:"BB==",width:120,height:160},2,2);
+  assert.equal(j.ocr.ai.pages,2);
+  assert.equal(j.ocr.ai.failed.length,0);
+  assert.equal(starts.length,2);
+  assert.equal(ended.length,1);
+  assert.equal(writes.length,3);
+  assert.equal(writes[0],writes[1]);
+  assert.notEqual(writes[0],writes[2]);
+  reader.close();api.close();
+  assert.equal(ended.length,starts.length);
+});
+test("persistent local timeouts stay bounded, cancellation and self-tests do not retry",async()=>{
+  for(const kind of ["timeout","cancel","probe"]){
+    const {api,starts,ended,job}=localDeadlines(5,kind==="cancel");
+    if(kind==="probe")await assert.rejects(api.ui.testStructure(),e=>e.code==="DEADLINE_EXCEEDED");
+    else {
+      const j=job(),reader=api.open(j);
+      const inspect=()=>reader.inspect({sample:"CC==",width:120,height:160},1,2);
+      if(kind==="cancel")await assert.rejects(inspect(),/cancel/);
+      else {
+        await inspect();
+        assert.equal(j.ocr.ai.failed.length,1);
+        assert.equal(j.ocr.ai.pages,0);
+      }
+      reader.close();
+    }
+    api.close();
+    assert.equal(starts.length,kind==="timeout"?2:1);
+    assert.equal(ended.length,starts.length);
+  }
 });
 test("CPU-only failures and invalid paths do not start unbounded retries or lose fallback warnings", async()=>{
   const {state,api,prefs,job,starts,files}=simulatedDriver();

@@ -114,10 +114,11 @@ figure{margin:7pt auto}img{max-height:94mm;object-fit:contain}figcaption{font-si
 #s5 figure,#s6 figure{width:78%;margin:4pt auto}
 figcaption{display:none}
 section{padding:4pt 0;border:0}#s6,#s10{margin-top:8pt;border-top:1px solid var(--line)}
-#s3,#s8{font-size:10.6pt;line-height:1.67}
-#s3 img,#s7 img{max-height:101mm}
-#s3 table,#s8 table{font-size:9.7pt;line-height:1.56}
-#s3 td,#s3 th{padding:6pt}
+#s8{font-size:10.6pt;line-height:1.67}
+#s3{font-size:9.7pt;line-height:1.5}
+#s3 img{max-height:80mm}#s7 img{max-height:101mm}
+#s3 table{font-size:9.1pt;line-height:1.45}#s8 table{font-size:9.7pt;line-height:1.56}
+#s3 td,#s3 th{padding:3.5pt 5pt}
 #s1 li{margin:6pt 0}
 #s2 pre{padding:4pt 6pt}
 pre{line-height:1.35;margin:.45em 0}

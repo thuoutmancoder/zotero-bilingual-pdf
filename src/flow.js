@@ -1,4 +1,4 @@
-/* global FulltextText */
+/* global FulltextText, FulltextAI, FulltextParagraphs */
 "use strict";
 
 // Translation follows reading order; drawing still uses the original PDF boxes.
@@ -12,10 +12,11 @@ var FulltextFlow = (() => {
   function heading(block) {
     // A document title or a wide abstract can extend over both margins well
     // above the actual columns. It is not a heading in the right-hand lane.
-    if(caption(plain(block.text)))return false;
+    if(blockCaption(block))return false;
     if(block.leadStyle?.role==="lead" && block.lines?.length>=2 && !block.bold &&
         /^\d+(?:\.\d+)+\.?\s+.{4,70}\.\s+[A-Z][^.]{20,}/.test(plain(block.text)))return false;
-    if (block.ai?.role==="paragraph_title" && block.ai.score>=.60 && block.lines.length<=2) return true;
+    if (block.ai?.role==="paragraph_title" && block.ai.score>=.60 && block.lines.length<=2 &&
+        !FulltextParagraphs.predicate(block)) return true;
     const text = plain(block.text);
     // “25 and 36 nm” or “2.1 keV is …” can start a wrapped sentence.
     // A number alone is not enough to promote a measurement to a heading.
@@ -31,10 +32,42 @@ var FulltextFlow = (() => {
   function caption(text) {
     return /^(?:(?:fig(?:ure)?\.?|table|scheme|plate)\s*\d+(?:[.:]\s|\s*\||$)|[图表]\s*\d+)/iu.test(text);
   }
-  function prose(block) {
-    if(block.keywordRow)return false;
+  // A bare label such as "Table 2" may introduce a title or a
+  // grammatical subject. Require a neighbouring grid or illustration
+  // before letting an unpunctuated title interrupt the reading order.
+  function floatingCaption(block,layout) {
+    const {rect,lines,size:em}=block;
+    if (!rect || !lines?.length || lines.length>6 || !(em>=4))return false;
+    const tag=/^(Fig(?:ure)?\.?|Table|Scheme|Plate)\s*(?:S?\d+[a-z]?|[IVX]+)\s+(?=\p{Lu})/u.exec(plain(block.text));
+    if (!tag)return false;
+    const near=(a,y)=>a && Math.min(a[2],rect[2])-Math.max(a[0],rect[0])>=width(rect)*.52 &&
+      y>=-em*.25 && y<=em*2.6;
+    // FulltextAI.finish retains the geometry and drops raw OCR regions.
+    const regions=layout.equationRegions || layout.regions;
+    if (tag[1]==="Table") {
+      const below=r=>r && near(r,r[1]-rect[3]) && Math.abs(r[0]-rect[0])<em*1.7;
+      return regions?.some(r=>r.role==="table" && below(r.rect)) ||
+        !!layout.lines?.some(l=>l.tableCell && below(l.rect));
+    }
+    return !!regions?.some(r=>/^(?:image|figure|chart|picture)$/.test(r.role) &&
+      r.rect && near(r.rect,rect[1]-r.rect[3]));
+  }
+  function blockCaption(b) {
+    return !!b && (b.flowCaption || b.lines?.[0]?.nomenclatureCaption || caption(plain(b.text)));
+  }
+  function seamTail(block) {
+    if (!block || block.rotation || block.keywordRow || block.panelLabel || heading(block) ||
+        blockCaption(block) || block.lines?.length !== 1 ||
+        block.lines.some(l => l.identifier || l.tableCell || l.equation)) return false;
     const text = plain(block.text);
-    return !heading(block) && !caption(text) && !FulltextText.isSymbolLabel(text) &&
+    if (!text) return false;
+    if (/^\p{Ll}[\p{L}\s-]{1,40}[.!?][)"'’”\]]*$/u.test(text) && words(text) >= 1 && words(text) <= 3) return true;
+    return /^(?:<sup>)?\[\d+(?:[\s,–—−-]+\d+)*\](?:<\/sup>)?[.,;:!?](?:\s|$)/u.test(String(block.text || "").trim());
+  }
+  function prose(block) {
+    if(block.keywordRow || block.panelLabel)return false;
+    const text = plain(block.text);
+    return !heading(block) && !blockCaption(block) && !FulltextText.isSymbolLabel(text) &&
       !/^\s*(?:\[\d+\](?![.,;:]\s+)|[•●▪])/.test(text) &&
       (words(text) >= 4 || (text.match(/\p{Script=Han}/gu) || []).length >= 8 ||
         /^\d+(?:\.\d+)? and \d+(?:\.\d+)? [a-zA-Zµμ]{1,5},? respectively[.]/.test(text));
@@ -55,8 +88,12 @@ var FulltextFlow = (() => {
   function columns(page, fragments, size) {
     const layout = page.layout;
     if (!layout || !size) return [];
-    const eligible = fragments.filter(({ block }) => block && !block.rotation &&
-      block.rect[1] >= layout.height * 0.045 && block.rect[3] <= layout.height * 0.965 &&
+    const eligible = fragments.filter(({ block }) => block && !block.rotation && !block.lines?.[0]?.contentsEntry &&
+      block.rect[1] >= layout.height * 0.045 &&
+      (block.rect[3] <= layout.height * 0.965 ||
+       (block.lines?.length >= 2 && block.rect[1] < layout.height * 0.90 &&
+        block.rect[3] <= layout.height * 0.985 &&
+        !block.lines.some(l => l.identifier || l.tableCell))) &&
       ((heading(block) && block.size / size >= 0.9 && block.size / size <= 2) ||
        (block.size / size > 0.93 && block.size / size < 1.08)));
     const anchors = eligible.filter(f => prose(f.block) && f.block.lines.length >= 2 &&
@@ -95,13 +132,23 @@ var FulltextFlow = (() => {
     for (const lane of lanes) {
       // A figure's labels can have exactly the body font and align with its
       // column. Captions below those labels establish where body text resumes.
-      lane.start = Math.max(0, ...layout.blocks.filter(block => !block.rotation && caption(plain(block.text)) &&
+      lane.start = Math.max(0, ...layout.blocks.filter(block => !block.rotation && blockCaption(block) &&
         block.rect[3] <= lane.top && Math.min(block.rect[2], lane.right) - Math.max(block.rect[0], lane.left) >
           (lane.right - lane.left) * 0.2).map(block => block.rect[3]));
     }
     for (const fragment of eligible) {
       const block = fragment.block;
       if (heading(block)) {
+        // A short heading can introduce a full-width section below two
+        // completed columns. Their common bottom edge and the spanning
+        // text below it, not the heading width, decide reading order.
+        if(lanes.length===2 && width(block.rect)<layout.width*.56 &&
+           lanes.every(lane=>anchors.some(({block:b})=>Math.abs(b.rect[0]-lane.left)<size*2 &&
+             b.rect[3]<block.rect[1] && block.rect[1]-b.rect[3]<size*2.6 &&
+             b.rect[2]<lane.right+size)) &&
+           anchors.some(({block:b})=>b.rect[1]>block.rect[3] && b.rect[1]-block.rect[3]<size*2.6 &&
+             b.rect[0]<=Math.min(...lanes.map(l=>l.left))+size*2 &&
+             b.rect[2]>=Math.max(...lanes.map(l=>l.right))-size*2))continue;
         // Even a short "4. Conclusions" or a larger full-width heading is a
         // paragraph boundary; its width need not resemble a body paragraph.
         for (const lane of lanes) {
@@ -114,15 +161,40 @@ var FulltextFlow = (() => {
       }
       const lane = lanes.find(l => block.rect[0] >= l.left - size && block.rect[0] <= l.left + size * 3 &&
         block.rect[2] <= l.right + size * 2);
-      if (lane && block.rect[1] >= lane.start && prose(block)) lane.entries.push(fragment);
+      if (lane && block.rect[1] >= lane.start && (prose(block) || seamTail(block))) lane.entries.push(fragment);
     }
-    return lanes.sort((a, b) => a.left - b.left).map(lane => ({ ...lane,
-      entries: lane.entries.sort((a, b) => a.block.rect[1] - b.block.rect[1]) }));
+    for(const lane of lanes){
+      lane.entries.sort((a,b)=>a.block.rect[1]-b.block.rect[1]);
+      // Keep seamTail blocks only when they sit at the very top of a lane
+      // (completing the previous column/page). Never keep stray short fragments mid-column.
+      if (lane.entries.length > 1) {
+        for (let i = lane.entries.length - 1; i >= 1; i--) {
+          if (seamTail(lane.entries[i].block)) lane.entries.splice(i, 1);
+        }
+      }
+      // An inline expression may occupy the beginning of the last line.
+      // The remaining prose still ends the column even though its left edge
+      // cannot establish the margin. Never let the penultimate, wider line
+      // jump over it. Keep both physical boxes and the usual seam checks.
+      const a=lane.entries.at(-1)?.block,region=a?.ai;
+      if(!region?.rect || !FulltextAI.isBody(region) || !(region.score>=.68) ||
+         !prose(a) || FulltextParagraphs.barrier(a) ||
+         Math.abs(region.rect[0]-lane.left)>size || Math.abs(region.rect[2]-lane.right)>size ||
+         region.rect[3]<a.rect[3]+.5*size)continue;
+      const tails=eligible.filter(({block:b})=>b.ai===region && b.lines.length===1 &&
+        b.rect[0]>lane.left+3*size && Math.abs(b.rect[2]-lane.right)<size &&
+        b.rect[1]>a.rect[3]-.2*size && b.rect[1]<a.rect[3]+size &&
+        Math.abs(b.rect[3]-region.rect[3])<.7*size &&
+        Math.abs(b.size/a.size-1)<.055 && b.bold===a.bold && b.italic===a.italic &&
+        !FulltextParagraphs.barrier(b) && prose(b) && /^\p{Ll}/u.test(plain(b.text)));
+      if(tails.length===1)lane.entries.push(tails[0]);
+    }
+    return lanes.sort((a,b)=>a.left-b.left);
   }
 
   function figureOnly(page, size) {
     const layout = page.layout;
-    if (!layout || !size || layout.unplaced?.length || !layout.blocks.some(block => caption(plain(block.text)))) return false;
+    if (!layout || !size || layout.unplaced?.length || !layout.blocks.some(blockCaption)) return false;
     return !layout.blocks.some(block => !block.rotation && (sectionHeading(plain(block.text)) ||
       (block.size / size > 0.93 && block.size / size < 1.08 && prose(block) &&
        block.lines.length >= 2 && width(block.rect) >= layout.width * 0.2)));
@@ -140,13 +212,27 @@ var FulltextFlow = (() => {
   // Require an operand at the old edge AND a scripted expression which
   // returns to prose at the new edge. Never join standalone displays.
   function relationContinuation(end,start) {
+    // The column can end inside "(t < 24 h)". Require both the opening
+    // variable and the closing parenthesis followed by running prose.
+    if (/\(\s*[A-Za-zα-ωΑ-Ω](?:<sub>[^<>]{1,8}<\/sub>)?\s*$/u.test(end) &&
+        /^\s*(?:[<>≤≥≈=]|[<>]=)\s*[+\-−]?\d{1,5}(?:\.\d+)?\s*(?:[a-zA-Zμµ°%]{1,6})?\)\s+[a-z]{2,}\b/u.test(start))return true;
     return /(?:^|\s)[A-Za-zα-ωΑ-Ω](?:<su[bp]>[^<]{1,10}<\/su[bp]>){1,2}\s*$/u.test(end) &&
       /^\s*[=≈]\s*[\d(]*[A-Za-zα-ωΑ-Ω]<su[bp]>/u.test(start) &&
       /[a-z]{3,}\s+[a-z]{3,}/i.test(plain(start).slice(0,160));
   }
+  // A funding body or programme can wrap between two capitals. Require
+  // an acknowledgement and a numbered award in the unfinished sentence.
+  function fundingJoin(end,start) {
+    if(!/\b[A-Z][a-z]{2,}$/.test(end) || !/^[A-Z][a-z]{2,}\b/.test(start) ||
+       !/\b(?:supported|funded|financed|funding|grants?)\b/i.test(end))return false;
+    const clause=start.slice(0,220).split(/[!?;]|\.(?:\s+[A-Z][a-z]|$)/,1)[0];
+    return /\b(?:Foundation|Program(?:me)?|Project|Council|Fund|Fellowship|Grant|Research)\b/.test(clause) &&
+      /\b(?:grants?|award|contract|project|nos?\.?)\s*(?:nos?\.?\s*)?[#:(\s-]{0,6}[A-Z0-9.-]*\d{3}/i.test(clause);
+  }
   // A citation, quantity or material name is often the very first token of
   // a continuation. Keep ordinary capitalised sentences and headings out.
   function scientificStart(end,start) {
+    if(fundingJoin(end,start))return true;
     if (/\b(?:Supporting|Supplementary)$/.test(end) &&
         /^Information\b(?:\s+(?:Fig(?:ure)?s?\.?|Tables?|S\d)|[),.])/u.test(start)) return true;
     if (/\b(?:Eq|Fig|Ref)s?\.$/i.test(end) &&
@@ -160,6 +246,9 @@ var FulltextFlow = (() => {
     }
     // Preserve a compound, a marked concentration, or an acronym in a
     // sentence. Never infer a chemical identity from an ordinary title.
+    const solute=/^([A-Z][a-z]?)(?=,\s+(?:whereas|while|which|and|but|compared|followed)\b|\s+(?:and|or|addition|content|alloy|at|in|was|were|produced|exhibited)\b)/.exec(start);
+    if(solute && FulltextText.isElementSymbol(solute[1]) &&
+       /(?:^|[\s(])\d+(?:\.\d+)?\s*(?:(?:wt|at|vol)\.?\s*)?%$/.test(end))return true;
     const material=/^(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?|[xy])?(?:[-–@(]|\/ ?)?){2,8}(?=\s+[a-z]|\d|[)−/])/u;
     return material.test(start) && /\b[a-z]{3,}$/.test(end) ||
       /(?:\b(?:modified|corresponding|elevated|suppressing|alloy|[a-z]+-type)|\d\s*[μµn]m)$/u.test(end) &&
@@ -176,9 +265,33 @@ var FulltextFlow = (() => {
         /^(?:[A-Z][a-z]{2,}|[A-Z]{2,6}|(?:[A-Z][a-z]?\d*){2,7})\s+[a-z]{2,}/.test(start) ||
       /[“"]\S{3,}$/.test(end) && /^[A-Z][a-z0-9]*[@/]/.test(start);
   }
+  // A short numbered conclusion can look like a section heading. Confirm
+  // its hanging indent across the seam against the next item, rather than
+  // relaxing the heading rule for every paragraph starting with a digit.
+  function hangingListSeam(left,right,laneA,laneB) {
+    if (laneA.entries?.at(-1)!==left || laneB.entries?.[0]!==right ||
+        right.number-left.number>1) return false;
+    const a=left.block,b=right.block,c=laneB.entries[1]?.block,em=a.size;
+    if (!c || [a,b,c].some(d=>!(d.lines?.length>=2) || d.bold || d.rotation ||
+        d.identifier || d.tableCell || d.keywordRow || d.panelLabel || d.leadStyle ||
+        d.ai?.role==="paragraph_title" || blockCaption(d) || Math.abs(d.size/em-1)>.06)) return false;
+    const marker=/^(\(?)([1-9]\d?)([.)])\s+\p{Lu}/u;
+    const from=marker.exec(plain(a.text)), to=marker.exec(plain(c.text));
+    if (!from || !to || from[1] && from[3]!==")" || from[1]!==to[1] || from[3]!==to[3] ||
+        +from[2]+1!==+to[2] || words(plain(a.text))<6) return false;
+    const start=plain(b.text);
+    if (!/^\p{Ll}/u.test(start) && !globalThis.FulltextReading?.startsMeasurement?.(start,true)) return false;
+    const x=d=>d.lines[0].rect[0], inset=a.lines.at(-1).rect[0]-x(a);
+    if (inset<.6*em || inset>3*em || Math.abs(x(a)-laneA.left)>.5*em ||
+        Math.abs(x(c)-laneB.left)>.5*em || c.rect[1]<b.rect[3]-.2*em || c.rect[1]>b.rect[3]+1.5*em) return false;
+    const margin=x(c)+inset;
+    return [b.lines[0],b.lines[1],c.lines[1]].every(line=>Math.abs(line.rect[0]-margin)<.4*em);
+  }
   function continuation(left, right, laneA, laneB) {
-    if (!left || !right || left === right || !prose(left.block) || !prose(right.block)) return false;
+    if (!left || !right || left === right || !(prose(right.block) || seamTail(right.block))) return false;
     const a = left.block, b = right.block;
+    const listed = hangingListSeam(left,right,laneA,laneB);
+    if (!listed && !prose(a)) return false;
     if (a.bold !== b.bold || a.italic !== b.italic || a.size / b.size < 0.94 || a.size / b.size > 1.06) return false;
     if (!unfinished(a.text)) return false;
     const last = a.lines.at(-1), first = b.lines[0];
@@ -191,7 +304,7 @@ var FulltextFlow = (() => {
     if (last.rect[2] < laneA.right - shortLimit &&
         !(a.lines.length>=4 && last.rect[2]>=laneA.right-4.1*a.size &&
           /\b(?:[A-Z]-type|of [A-Z][a-z]?)$/.test(end) && /^[a-z]{4,}\b/.test(start))) return false;
-    if (first.rect[0] > laneB.left + b.size * 0.9) {
+    if (!listed && first.rect[0] > laneB.left + b.size * 0.9) {
       // In a hanging list the *entire* continuation is indented. Require
       // matching insets on both sides, including the following line, so
       // an ordinary first-line indent still signals a new paragraph.
@@ -204,12 +317,36 @@ var FulltextFlow = (() => {
     }
     const splitName = /(?:\b\p{Lu}\p{Ll}+\s+)+\p{Lu}\p{Ll}+$/u.test(end) &&
       /^(?:\p{Lu}\p{Ll}+\s+(?:(?:of|for|and)\b|(?:Inc|Ltd|Corp|Co)\.)|(?:Inc|Ltd|Corp|Co)\.)/u.test(start);
+    const openParen = /[(（][^()（）]{2,160}$/u.test(end) && /^[^()（）]{1,140}[)）]/u.test(start);
     // Lower-case continuations are unambiguous. Also accept quantities, formulas,
     // and names after an unfinished connective, comma or opening parenthesis.
-    return explicitHyphen || splitName || relationContinuation(a.text,b.text) || scientificStart(end,start) ||
+    return openParen || explicitHyphen || splitName || relationContinuation(a.text,b.text) || scientificStart(end,start) ||
       /^(?:[（(]\s*\d+(?:\.\d+)?\s*[%％]|[（(][a-zA-Z]+\s*[),])/u.test(start) ||
       /^[\p{Ll}\p{N}\p{Script=Han}]/u.test(start) ||
       /(?:[,;(/−‐‑–-]|\b(?:a|an|the|of|to|for|from|by|with|and|or|in|as|than|between|into|is|are|was|were|that|these|both))$/iu.test(end);
+  }
+
+  // A page can open with the end of an in-text reference ("shown in /
+  // Figure 2. The ..."). The caption filter then hides a whole left
+  // column. Reconsider it only on a proposed jump to the aligned right
+  // column, and require both physical seams to pass the usual tests.
+  function skippedReference(left,right,row,layout,a,b) {
+    if(!right.index || right.number!==left.number+1 || !layout || layout.unplaced?.length ||
+        b.left<layout.width*.44 || !/\b(?:in|from|to|of)$/i.test(plain(left.text)) ||
+        !/^\p{Ll}/u.test(plain(right.text)))return;
+    const middle=row[right.index-1], c=middle.block;
+    if(!c || c.rotation || c.bold || c.identifier || c.tableCell || c.wrapContinuation ||
+        !(c.lines?.length>=3) || c.leadStyle?.role==="caption" || !blockCaption(c) ||
+        c.ai && (!FulltextAI.isBody(c.ai) || c.ai.score<.6) ||
+        c.rect[0]>layout.width*.33 || c.rect[2]>b.left ||
+        Math.abs(c.rect[1]-right.block.rect[1])>c.size ||
+        Math.abs(width(c.rect)/(b.right-b.left)-1)>.1 ||
+        row.slice(0,right.index-1).some(f=>!blockCaption(f.block)))return;
+    const text=plain(c.text).replace(/^(?:Fig(?:ure)?\.?|Table|Scheme|Plate)\s*\d+\.\s+(?=\p{Lu})/u,"");
+    if(text===plain(c.text))return;
+    // Test the prose, but keep the actual label, glyphs and link anchors.
+    const probe={...middle,block:{...c,text}}, lane={left:c.rect[0],right:c.rect[2]};
+    if(continuation(left,probe,a,lane) && continuation(probe,right,lane,b))return middle;
   }
 
   // A short fragment can be shorter than a normal body lane. Use the
@@ -222,7 +359,7 @@ var FulltextFlow = (() => {
       const {width:w,height:h}=layout;
       const tagged=page.filter(f=>f.block?.ai && !f.block.rotation);
       const body=tagged.filter(({block:b,text})=>FulltextAI.isBody(b.ai) && b.ai.score>=.58 &&
-        !heading(b) && !caption(plain(text)) && !FulltextText.isSymbolLabel(text) &&
+        !heading(b) && !blockCaption(b) && !FulltextText.isSymbolLabel(text) &&
         !/^\s*(?:\[\d+\]|[•●▪])/.test(text) && words(plain(text))>=2);
       const eligible=new Set(body);
       function suggest(a,b) {
@@ -246,7 +383,7 @@ var FulltextFlow = (() => {
       const lanes=[[],[]];
       for (const f of page) {
         const b=f.block;
-        if (!b || b.rotation || b.rect[1]<h*.04 || b.rect[3]>h*.966 || caption(plain(f.text)) ||
+        if (!b || b.rotation || b.rect[1]<h*.04 || b.rect[3]>h*.966 || blockCaption(b) ||
             !(heading(b)||prose(b)||eligible.has(f))) continue;
         if (b.rect[0]<w*.40 && b.rect[2]>w*.60) {
           lanes[0].push(f);lanes[1].push(f);
@@ -279,7 +416,10 @@ var FulltextFlow = (() => {
       const previous = parts[i - 1].block?.lines.at(-1);
       const rawTail = String(text).trimEnd();
       const tail = plain(text);
-      if (/\u00ad$/.test(rawTail)) {
+      const dash=FulltextText.wrappedDash(previous?.text || rawTail,parts[i].text);
+      if (dash!==undefined && /[-‐‑−–](?:<\/sup>)?$/u.test(rawTail)) {
+        text=rawTail+dash+parts[i].text;
+      } else if (/\u00ad$/.test(rawTail)) {
         text = rawTail.slice(0, -1) + parts[i].text;
       } else if (previous?.dehyphenate && /[-‐‑]$/.test(tail) &&
           !FulltextText.chemicalDash(previous?.text||text,parts[i].text)) {
@@ -338,7 +478,7 @@ var FulltextFlow = (() => {
     const edge = fragments.filter(({ block: b }) => b && !b.rotation &&
       b.rect[1] >= h * .045 && b.rect[3] <= h * .965 &&
       (tail ? b.rect[0] >= w * .44 : b.rect[0] < w * .24) &&
-      !caption(plain(b.text)) && (heading(b) || prose(b)))
+      !blockCaption(b) && (heading(b) || prose(b)))
       .sort((a, b) => a.block.rect[1] - b.block.rect[1]).at(tail ? -1 : 0);
     const b = edge?.block;
     if (!b || b.size < size * .74 || b.size >= size * .93 || b.lines.length < 2 ||
@@ -360,6 +500,7 @@ var FulltextFlow = (() => {
       (b.rect[3]<.974*page.height || b.rect[3]<.99*page.height &&
        b.lines.length>=3 && b.lines.at(-1).dehyphenate && /[a-z]{3}[-‐‑]$/u.test(plain(b.text))) &&
       width(b.rect)>page.width*.21);
+    const inset=b=>asCaption(plain(b.text)) || !!b.lines?.[0]?.nomenclatureCaption;
     const edge=(a,b)=>Math.min(a.rect[2],b.rect[2])-Math.max(a.rect[0],b.rect[0])>
       Math.min(width(a.rect),width(b.rect))*.53;
     for(let i=1;i<pages.length;i++) {
@@ -372,7 +513,7 @@ var FulltextFlow = (() => {
           c.rect[1]>=b.rect[3] && c.rect[3]>.77*A.height && edge(c,b) && asCaption(plain(c.text)))) &&
         b.lines.at(-1).rect[2]>=b.rect[2]-b.size*2.3 &&
         !prev.some(({block:other})=>other!==b && other.rect[1]>b.rect[3] && edge(other,b) &&
-          !asCaption(plain(other.text))))
+          !inset(other)))
         .sort((a,b)=>b.block.rect[0]-a.block.rect[0]);
       if(!ends.length)continue;
       const starts=cur.filter(({block:b,text})=>prose(b) && !asCaption(plain(text)) &&
@@ -380,7 +521,7 @@ var FulltextFlow = (() => {
           ends.some(f=>!asCaption(plain(f.text)) && (scientificStart(plain(f.text),plain(text)) ||
             /[,(/]$/.test(plain(f.text)) && /^[A-Z]{2,}\b/.test(plain(text)) || /^\d+\s*(?:°|and \d)/.test(plain(text))))) &&
         !cur.some(({block:other})=>other!==b && other.rect[1]<b.rect[1] && edge(other,b) &&
-          !asCaption(plain(other.text))))
+          !inset(other)))
         .sort((a,b)=>a.block.rect[0]-b.block.rect[0]);
       for(const first of ends){
         const a=first.block,cap=asCaption(plain(a.text));
@@ -398,7 +539,7 @@ var FulltextFlow = (() => {
           }else{
             if(a.rect[2]<A.width*.63 || b.rect[0]>B.width*.39 ||
                b.rect[1]>.22*B.height && !cur.some(({block:c})=>c.rect[1]<b.rect[1] &&
-                 edge(c,b) && asCaption(plain(c.text))))continue;
+                 edge(c,b) && inset(c)))continue;
             if(!continuation(first,last,{left:a.rect[0],right:a.rect[2]},{left:b.rect[0],right:b.rect[2]}))continue;
           }
           // Even short headings not admitted as full-width candidates
@@ -426,7 +567,7 @@ var FulltextFlow = (() => {
       if(!A || A.unplaced?.length)continue;
       // A page-wide caption often comes before the last few words of
       // the previous column. Never skip a heading or intervening prose.
-      const first=row.find(f=>!caption(plain(f.text))), b=first?.block;
+      const first=row.find(f=>!blockCaption(f.block)), b=first?.block;
       const quantity=b?.lines?.[0]?.edgeQuantity,displayLead=b?.lines?.[0]?.displayLead;
       if((!leadsOnly || displayLead) && i && b?.rect && b.lines?.length===1 && !b.rotation && !b.bold && !b.italic &&
         !b.keywordRow && b.rect[0]<.34*A.width && b.rect[1]>.022*A.height && b.rect[1]<.72*A.height &&
@@ -554,7 +695,7 @@ var FulltextFlow = (() => {
               /^(?:[A-Z][a-z]?\d*){2,6}\s+[a-z]{2}/.test(plain(right.text)) ||
             scientificStart(plain(left.text),plain(right.text)) || /^[A-Z]{2,5}\s+[a-z]{3}/.test(plain(right.text)))) continue;
       const gap=row.filter(({block:c})=>inside(c) && c.rect[1]<b.rect[1]-.5);
-      if (!gap.some(f=>caption(plain(f.text))) || gap.some(f=>!caption(plain(f.text)) &&
+      if (!gap.some(f=>blockCaption(f.block)) || gap.some(f=>!blockCaption(f.block) &&
           (heading(f.block) || prose(f.block) || f.block.lines.some(l=>l.equation)))) continue;
       if (!art.some(r=>r[1]>=a.rect[3]-em && r[3]<=b.rect[1]+em &&
           Math.min(r[2],a.rect[2])-Math.max(r[0],a.rect[0])>width(a.rect)*.56 &&
@@ -566,6 +707,7 @@ var FulltextFlow = (() => {
   // A wide front-matter box or a short methods column may not establish
   // two lanes. Only follow adjacent reading-order boxes when their own
   // margins agree and the printed line really runs to the outer edge.
+
   function adjacentColumns(row,layout,link) {
     if(!layout || layout.unplaced?.length)return;
     const w=layout.width;
@@ -574,7 +716,7 @@ var FulltextFlow = (() => {
       if(!a?.lines?.length || a.bold || a.italic || a.rotation || a.keywordRow ||
           a.rect[0]>.42*w || a.rect[2]>.66*w || width(a.rect)<w*.24 || !prose(a) ||
           !unfinished(left.text) || a.size<5 || a.lines.some(l=>l.tableCell || l.equation))continue;
-      const right=row.slice(i+1,i+3).find(f=>!caption(plain(f.text)));
+      const right=row.slice(i+1,i+3).find(f=>!blockCaption(f.block));
       const b=right?.block,em=a.size;
       // A sentence can finish on just one short line above the next
       // paragraph of the right lane. A verified split word ties the lines.
@@ -592,7 +734,16 @@ var FulltextFlow = (() => {
           continue;
         }
       }
-      if(!b?.lines?.length || b.lines.length<2 || b.rotation || b.rect[0]<w*.44 ||
+      // The last sentence before a new section may occupy just one
+      // line of the other column. A complete margin-to-margin fragment
+      // and an unfinished connective corroborate the reading order.
+      const finalLine=b?.lines?.length===1 && right===row[i+1] && a.lines.length>=3 &&
+        a.rect[3]>layout.height*.79 && b.rect[1]<layout.height*.22 &&
+        !b.identifier && !b.lines[0].identifier && !b.keywordRow &&
+        a.lines.at(-1).rect[2]>a.rect[2]-em && Math.abs(em/b.size-1)<.04 &&
+        /\b(?:and|of|to|from|in|with|for|by|the|an?)$/i.test(plain(a.text)) &&
+        /[.?!)\]]\s*$/.test(plain(b.text)) && words(plain(b.text))>=5;
+      if(!b?.lines?.length || b.lines.length<2 && !finalLine || b.rotation || b.rect[0]<w*.44 ||
           b.rect[0]<a.rect[2] || b.rect[0]-a.rect[2]>w*.09 || b.rect[1]>a.rect[1]+em*1.5 ||
           Math.abs(width(b.rect)/width(a.rect)-1)>.08 ||
           b.lines.some(l=>l.tableCell || l.equation) || Math.abs(b.lines[0].rect[0]-b.rect[0])>em*.6 ||
@@ -601,7 +752,7 @@ var FulltextFlow = (() => {
       if(layout.refLines?.some(c=>c?.rect && (spans(c,a) || spans(c,b) && c.rect[1]<b.rect[3])))continue;
       const shortAbstract=a.rect[1]<layout.height*.36 && Math.abs(a.rect[1]-b.rect[1])<em &&
         width(a.rect)<w*.31 && width(b.rect)<w*.31;
-      if(row.some(({block:c})=>c && c!==a && c!==b && !c.rotation && !caption(plain(c.text)) &&
+      if(row.some(({block:c})=>c && c!==a && c!==b && !c.rotation && !blockCaption(c) &&
          (heading(c) || prose(c)) && (
            c.rect[1]>a.rect[3] && spans(c,a) && c.rect[0]<a.rect[0]+em*2.5 &&
              !(shortAbstract && (c.rect[1]>b.rect[3] || /^keywords?\s*:/i.test(plain(c.text)))) ||
@@ -630,10 +781,187 @@ var FulltextFlow = (() => {
     }
   }
 
+  // Credits can follow references in a smaller font. A final dot in a list of
+  // initials is part of a name, but it is unsafe to relax the general stop
+  // rule for abbreviations or bibliography entries. Only follow an explicit
+  // contribution heading and adjacent credit text at matching column edges.
+  function creditEdges(fragments,pages,link) {
+    const title=/^(?:credit\s+)?author(?:ship|s?[’']?)\s+contributions?(?:\s+statement)?[.:]?$/i;
+    const initials=/(?:^|[\s,;])\p{Lu}\.(?:[ \t]*-?\p{Lu}\.){1,4},?$/u;
+    const rest=/^(?:and|&)\s+\p{Lu}\.(?:[ \t]*-?\p{Lu}\.){1,4}\s+[a-z]{3,}\b/u;
+    const eligible=b=>b?.lines?.length && b.size>=5 && b.rect && !b.rotation && !b.bold &&
+      !b.identifier && !b.keywordRow && !b.tableCell && !blockCaption(b) &&
+      !b.lines.some(l=>l.equation || l.tableCell || l.identifier);
+    for(const [i,row] of fragments.entries()){
+      const A=pages[i].layout;
+      if(!A || A.unplaced?.length)continue;
+      for(let j=1;j<row.length;j++){
+        const left=row[j], same=j+1<row.length, right=same?row[j+1]:fragments[i+1]?.[0];
+        if(!right || !/^\s*(?:and|&)\s+/.test(right.text) ||
+           !initials.test(plain(left.text)) || !rest.test(plain(right.text)))continue;
+        const a=left.block,b=right.block,B=pages[right.number].layout;
+        if(!B || B.unplaced?.length || !eligible(a) || !eligible(b) || a.italic!==b.italic ||
+            Math.abs(A.width-B.width)>.04*A.width || Math.abs(a.size/b.size-1)>.05 ||
+            width(a.rect)<.27*A.width || Math.abs(width(a.rect)/width(b.rect)-1)>.09)continue;
+        const h=row[j-1].block, em=a.size;
+        if(!h?.rect || h.rotation || !title.test(plain(h.text)) ||
+           Math.abs(h.rect[0]-a.rect[0])>em*2 || Math.abs(a.rect[1]-h.rect[3])>em*2 ||
+           a.rect[2]-a.lines.at(-1).rect[2]>em*2.5 ||
+           Math.abs(b.lines[0].rect[0]-b.rect[0])>em*.8)continue;
+        if(same ? a.rect[2]>b.rect[0] || b.rect[0]-a.rect[2]>.1*A.width || b.rect[1]>a.rect[1]+em
+                : a.rect[3]<.78*A.height || a.rect[2]<.64*A.width ||
+                  b.rect[1]>.18*B.height || b.rect[0]>.30*B.width)continue;
+        const inReferences=(layout,box)=>layout.refLines?.some(l=>l.rect &&
+          Math.min(l.rect[2],box[2])-Math.max(l.rect[0],box[0])>em &&
+          Math.min(l.rect[3],box[3])-Math.max(l.rect[1],box[1])>em*.35);
+        if(!inReferences(A,a.rect) && !inReferences(B,b.rect))link(left,right,same?"column":"page");
+      }
+    }
+  }
+
+  // A bare citation ending the preceding sentence can be the only text
+  // on a line. It is too short for the language detector. Give it its own
+  // physical box, never a rectangle spanning two columns or two pages.
+  function citationTails(pages) {
+    const label=/^\[\s*\d{1,4}(?:\s*[,;–−-]\s*\d{1,4})*\s*\]\s*\.$/;
+    const protectedLine=l=>!l?.rect || l.rotation || l.identifier || l.ocr || l.tableCell ||
+      l.mathExtOnly || l.equation || l.bold || l.italic ||
+      /formula|table|footnote|footer|header|image|caption/i.test(l.ai?.role||"");
+    const isFloatBlock=(g,layout,baseSize)=>blockCaption(g) ||
+      (g.lines?.length<=3 && g.size<baseSize*.94 && layout.blocks.some(c=>blockCaption(c) &&
+        Math.abs(c.rect[0]-g.rect[0])<baseSize*2 && g.rect[1]>=c.rect[3]-2 && g.rect[1]-c.rect[3]<baseSize*1.8));
+    const captionLinesOf=(layout,baseSize)=>{
+      const set=new Set();
+      for(const g of layout?.blocks||[])if(isFloatBlock(g,layout,baseSize))for(const l of g.lines||[])set.add(l);
+      return set;
+    };
+    const isFloatLine=(l,set)=>!l || l.identifier || l.tableCell || l.ruledCell || set.has(l);
+    const anchors=new Set();
+    for(const [p,page]of pages.entries()){
+      const layout=page.layout;
+      if(!layout?.lines?.length || !layout.blocks?.length || page.texts.length!==layout.blocks.length)continue;
+      const {lines,blocks,width:w,height:h}=layout;
+      let owners,curCaptions;
+      for(const [i,line]of lines.entries()){
+        if(!label.test(line.text) || protectedLine(line))continue;
+        const size=line.size, [x,y,r,b]=line.rect;
+        if(!(size>4 && size<22 && y>.035*h && b<.95*h && b-y<1.65*size && r-x>size*1.4 && r-x<18*size))continue;
+        if(!owners){
+          owners=new Map();
+          for(const [j,g]of blocks.entries())for(const l of g.lines||[])owners.set(l,j);
+          for(const l of [...(layout.refLines||[]),...(layout.displayLines||[])])owners.set(l,-1);
+          for(const band of layout.displayBands||[])for(const l of band.lines||[])owners.set(l,-1);
+          curCaptions=captionLinesOf(layout,size);
+        }
+        if(owners.has(line))continue;
+        const near=g=>g && !g.rotation && !g.bold && !g.italic && Math.abs(g.size/size-1)<.07 &&
+          !g.keywordRow && !g.citationTail && g.lines?.length>1 && prose(g);
+        const prev=lines[i-1];
+        let from=p, index=owners.get(prev);
+        const adjacent=blocks[index] && !blockCaption(blocks[index]) ? blocks[index] : undefined;
+        if(!adjacent)index=undefined;
+        const next=blocks[owners.get(lines[i+1])] ||
+          blocks.find(g=>near(g) && Math.abs(g.rect[0]-x)<size && g.rect[1]>=b-.35*size && g.rect[1]<b+1.5*size);
+        const top=near(next) && Math.abs(next.rect[0]-x)<size &&
+          next.rect[1]>=b-.35*size && next.rect[1]<b+1.5*size &&
+          (y<.21*h || y<.74*h &&
+            !blocks.some(g=>g!==next && !isFloatBlock(g,layout,size) && g.rect[3]<=y+1 &&
+              g.rect[2]>x-size && g.rect[0]<next.rect[2]) &&
+            !lines.some(l=>l!==line && l.rect && l.rect[1]>.055*h && l.rect[3]<=y+1 &&
+              !isFloatLine(l,curCaptions) && l.rect[2]>x-size && l.rect[0]<next.rect[2]));
+        if(!adjacent && top && x<.24*w && p && pages[p-1].layout?.blocks &&
+           !lines.slice(0,i).some(l=>l.rect?.[1]>.055*h && l.rect[3]<=y+1 &&
+             !isFloatLine(l,curCaptions) && l.rect[2]>x-size && l.rect[0]<next.rect[2])){
+          const prior=pages[p-1].layout;
+          if(Math.abs(prior.width/w-1)>.04 || Math.abs(prior.height/h-1)>.04)continue;
+          const priorCaptions=captionLinesOf(prior,size);
+          const ends=prior.blocks.map((g,j)=>[g,j])
+            .filter(([g])=>near(g) && g.rect[2]>.7*prior.width && Math.abs(width(g.rect)/width(next.rect)-1)<.1)
+            .sort((a,b)=>b[0].rect[3]-a[0].rect[3]);
+          if(!ends.length)continue;
+          const [edge,j]=ends[0];
+          const hasBelow=(prior.lines||[]).some(l=>l.rect && l.rect[1]>edge.rect[3] && l.rect[3]<.954*prior.height &&
+            !isFloatLine(l,priorCaptions) && l.rect[2]>edge.rect[0] && l.rect[0]<edge.rect[2]);
+          if(!(edge.rect[3]>.78*prior.height && !hasBelow || edge.rect[3]>.50*prior.height && !hasBelow))continue;
+          from=p-1;index=j;
+        }
+        const host=pages[from].layout.blocks[index],last=host?.lines?.at(-1);
+        if(!near(host) || protectedLine(last) || anchors.has(host) ||
+           !/[a-z]{3,}[)"]?$/i.test(plain(last.text)) || host.rect[2]-last.rect[2]>size*2.8 ||
+           width(last.rect)<size*10 || from===p && last!==prev)continue;
+        const local=from===p && Math.abs(x-host.rect[0])<size &&
+          y>last.rect[3]-.26*size && y<last.rect[3]+size;
+        const column=from===p && top && last.rect[3]>.78*h && x>host.rect[2] &&
+          x-host.rect[2]<size*7 && Math.abs(width(host.rect)/width(next.rect)-1)<.10;
+        if(from===p && !local && !column)continue;
+        if(blocks.some(g=>g.rect && Math.min(g.rect[2],r)-Math.max(g.rect[0],x)>1 &&
+          Math.min(g.rect[3],b)-Math.max(g.rect[1],y)>.32*size))continue;
+        const citationTail={from,index,kind:local?"wrap":column?"column":"page"};
+        const j=blocks.push({text:line.text,rect:line.rect.slice(),box:line.rect.slice(),size,
+          lines:[line],leading:1.12,bold:false,italic:false,citationTail})-1;
+        page.texts.push(line.text);
+        owners.set(line,j);
+        anchors.add(host);
+      }
+    }
+  }
+
+  // A broken formula can look like a real interface, and a phase label
+  // like a split word. Use a spelling only when it occurs on two intact
+  // source lines and the competing form never occurs on an intact line.
+  function confirmWrappedTerms(groups) {
+    const atom=String.raw`[A-Z][a-z]?<sub>\d{1,3}(?:\.\d{1,3})?</sub>`;
+    const word=new RegExp(String.raw`(?:^|[\s(,;:])((?:${atom}){1,12}(?:[-‐‑−–](?:${atom}){1,12})?|[A-Z]{1,3}\d{1,3}[-‐‑−–]?[a-z]{3,24})(?=$|[\s),.;:@])`,"gu");
+    const key=s=>s.replace(/[‐‑−–]/u,"-");
+    const printed=new Map(),candidates=[];
+    for(const group of groups){
+      let prev;
+      for(const part of group.parts){
+        const b=part.block;
+        if(!b?.lines?.length){prev=undefined;continue;}
+        const narrative=!(b.identifier || b.keywordRow || b.panelLabel || b.tableCell || b.rotation ||
+          /^\s*(?:key\s*words?|index terms?|nomenclature|symbols?)\b/iu.test(part.text));
+        for(const line of b.lines){
+          const s=line?.text||"";
+          const body=narrative && !line?.tableCell && !line?.identifier && !line?.equation;
+          if(/<sub>|[A-Z]\d/u.test(s))for(const [,v] of s.matchAll(word)){
+            const k=key(v);
+            if(!printed.has(k))printed.set(k,new Set());
+            if(body && /\b[a-z]{2,}\s+[a-z]{2,}\b/iu.test(s))printed.get(k).add(line);
+          }
+          if(body && prev?.dehyphenate && !prev.wrapAtom && /(?:<\/sub>|\d)[-‐‑]$/u.test(prev.text)){
+            for(const m of (prev.text+s).matchAll(word)){
+              const end=m.index+m[0].length;
+              if(end<=prev.text.length || end-m[1].length>=prev.text.length)continue;
+              const hyphen=m[1],solid=hyphen.replace(/[-‐‑]/u,"");
+              if(solid!==hyphen)candidates.push({group,hyphen,solid});
+            }
+          }
+          prev=body ? line : undefined;
+        }
+      }
+    }
+    for(const {group,hyphen,solid} of candidates){
+      const [from,to]=solid.includes("<sub>") ? [hyphen,solid] : [solid,hyphen];
+      if(printed.has(key(from)) || !(printed.get(key(to))?.size>=2))continue;
+      const hits=Array.from(group.text.matchAll(word)).filter(m=>m[1]===from);
+      if(hits.length!==1)continue;
+      const end=hits[0].index+hits[0][0].length;
+      group.text=group.text.slice(0,end-from.length)+to+group.text.slice(end);
+    }
+  }
+
   function plan(pages) {
+    for (const {layout} of pages) for (const b of layout?.blocks || []) {
+      if (b && floatingCaption(b,layout))b.flowCaption=true;
+      else if (b?.flowCaption)delete b.flowCaption;
+      if(b?.flowDefinition)delete b.flowDefinition;
+    }
+    citationTails(pages);
     const fragments = pages.map((page, number) => page.texts.map((text, index) => ({
       number, index, text, block: page.layout?.blocks[index]
     })));
+    FulltextParagraphs.localize(fragments,pages);
     const size = bodySize(pages);
     const lanes = pages.map((page, i) => columns(page, fragments[i], size));
     let references = false;
@@ -643,31 +971,38 @@ var FulltextFlow = (() => {
         return !references || referenceHeading(plain(fragment.text));
       });
     }
-    const next = new Map(), previous = new Map(), seams = [];
+    const graph=FulltextParagraphs.graph(fragments,b=>!b?"unplaced":blockCaption(b)?"caption":
+      heading(b)?"heading":"body");
+    const propose=graph.propose;
     for (const page of fragments) {
       for (const [i, fragment] of page.entries()) {
         if (!i || !fragment.block?.wrapContinuation) continue;
         const prior = page[i - 1];
-        next.set(prior, fragment);
-        previous.set(fragment, prior);
+        propose("wrap")(prior,fragment,"wrap");
       }
     }
-    function link(left,right,kind,skippedPages=[],ai) {
-      if (left===right || next.has(left) || previous.has(right)) return;
-      // A proposed seam must not close an existing chain of wrapped boxes.
-      for (let f=right;f;f=next.get(f)) if (f===left) return;
-      next.set(left, right); previous.set(right, left);
-      seams.push({ kind, from: [left.number, left.index], to: [right.number, right.index],
-        ...(ai?{ai:true}:{}), ...(skippedPages.length ? { skippedPages } : {}) });
+    for(const row of fragments)for(const f of row){
+      // A numbered display can be the first item in the next column.
+      // Keep the translation request intact and remember which definition
+      // actually starts below it, even across a page turn.
+      const variable=f.text.match(/^\s*where\s+([a-zA-ZΑ-Ωα-ω](?:<sub>[a-zA-Z0-9]{1,5}<\/sub>)?)\s/iu)?.[1];
+      if(variable && f.block?.rect){
+        const {rect,size}=f.block,layout=pages[f.number].layout;
+        const above=r=>r && r[0]<rect[2] && r[2]>rect[0] && r[3]<=rect[1] && rect[1]-r[3]<=2.5*size;
+        if(layout?.equations?.some(e=>above(e.numberRect)) || layout?.lines?.some(l=>l.equation && above(l.rect)))
+          f.definition=plain(variable);
+      }
+      const tail=f.block?.citationTail;
+      if(tail)propose("citation")(fragments[tail.from][tail.index],f,tail.kind);
     }
     // Resolve a short clause introducing a display before a generic
     // column heuristic can skip straight to the paragraph below it.
     if(fragments.some(row=>row.some(f=>f.block?.lines?.[0]?.displayLead)))
-      shortEdges(fragments,pages,size,link,true);
-    if (fragments.length) frontColumn(fragments[0],size,pages[0].layout,link);
-    for (const [i,row] of fragments.entries()) aroundFigure(row,pages[i].layout,link);
-    detectedEdges(fragments,pages,link);
-    function connect(a, b, kind, skippedPages = []) {
+      shortEdges(fragments,pages,size,propose("display"),true);
+    if (fragments.length) frontColumn(fragments[0],size,pages[0].layout,propose("front"));
+    for (const [i,row] of fragments.entries()) aroundFigure(row,pages[i].layout,propose("figure"));
+    detectedEdges(fragments,pages,propose("detector"));
+    function connect(a, b, kind, skippedPages = [],source="lane") {
       const left = a?.entries.at(-1);
       let right = b?.entries[0];
       // A title spanning both columns is only read once. It still
@@ -677,8 +1012,14 @@ var FulltextFlow = (() => {
           right===a.entries[0] && right.block.rect[3]<=Math.min(a.top,b.top) &&
           right.block.rect[0]<=a.left+size*2 && right.block.rect[2]>=b.left+size*3 &&
           Math.abs(a.top-b.top)<size*2 && a.entries.length>1) right=b.entries[1];
-      if (left && right && !next.has(left) && !previous.has(right) && continuation(left, right, a, b)) {
-        link(left,right,kind,skippedPages,false);
+      if (left && right && continuation(left, right, a, b)) {
+        const middle=kind==="page" && skippedReference(left,right,fragments[right.number],pages[right.number].layout,a,b);
+        if(middle){
+          propose("reference")(left,middle,"page");
+          propose("reference")(middle,right,"column");
+          return;
+        }
+        propose(source)(left,right,kind,skippedPages,false);
       }
     }
     let priorPage;
@@ -689,37 +1030,31 @@ var FulltextFlow = (() => {
           Array.from({ length: i - priorPage - 1 }, (_, n) => priorPage + n + 1));
         priorPage = i;
       } else if (!figureOnly(pages[i], size)) priorPage = undefined;
-      if (i && size && !seams.some(s => s.kind === "page" && s.to[0] === i)) {
+      if (i && size) {
         const a = smallColumnEdge(pages[i-1], fragments[i-1], size, true);
         const b = a && smallColumnEdge(pages[i], fragments[i], size, false);
-        if (b && Math.abs((a.right - a.left) / (b.right - b.left) - 1) < .08) connect(a, b, "page");
+        if (b && Math.abs((a.right - a.left) / (b.right - b.left) - 1) < .08) connect(a, b, "page",[],"small");
       }
     }
-    for(const [i,row] of fragments.entries())adjacentColumns(row,pages[i].layout,link);
-    pageEdges(fragments,pages,link);
-    shortEdges(fragments,pages,size,link);
-    for(const row of fragments)adjacentReferences(row,link);
-    const groups = [], owned = pages.map(() => []);
-    for (const fragment of fragments.flat()) {
-      if (previous.has(fragment)) continue;
-      const parts = [fragment];
-      while (next.has(parts.at(-1))) parts.push(next.get(parts.at(-1)));
-      const group = { parts, text: join(parts), owner: fragment.number };
-      groups.push(group); owned[group.owner].push(group);
-      for (const [part, entry] of parts.entries()) { entry.group = group; entry.part = part; }
-    }
-    return { fragments, groups, owned, seams };
+    for(const [i,row] of fragments.entries())adjacentColumns(row,pages[i].layout,propose("columns"));
+    pageEdges(fragments,pages,propose("pages"));
+    shortEdges(fragments,pages,size,propose("short"));
+    for(const row of fragments)adjacentReferences(row,propose("abbreviation"));
+    creditEdges(fragments,pages,propose("credit"));
+    const flow=graph.resolve(join);
+    confirmWrappedTerms(flow.groups);
+    return flow;
   }
 
   // A column/page break is a physical constraint, not a target-language
   // boundary. Try whole sentences in either neighbouring box first. An
   // empty fragment is intentional: its old English still has to be erased.
-  function wholeSentences(group,result,chars,styles,math,fits,offsets) {
+  function wholeSentences(group,result,chars,styles,math,fits,offsets,boundaries,typesetter) {
     const parts=group.parts, stops=[0];
-    if(!fits || parts.some(p=>!p.block) || parts.length>16) return;
+    if(!fits || parts.some(p=>!p.block) || parts.length>32) return;
     const text=chars.join("");
     const count=parts.length;
-    if(!/\p{Script=Han}/u.test(text))return;
+    if(!/\p{Script=Han}/u.test(text) && !typesetter?.measureParagraph)return;
     const weights=parts.map(p=>Math.max(1,FulltextText.length(p.text)));
     const total=weights.reduce((s,n)=>s+n,0);
     const expected=[0];
@@ -728,24 +1063,57 @@ var FulltextFlow = (() => {
     for(const m of text.matchAll(ends)) {
       let i=offsets.get(m.index+m[0].length);
       if(!(i<chars.length)) continue;
-      if(math.has(i) || /等人。$/u.test(text.slice(Math.max(0,m.index-2),m.index+1))) continue;
+      if(/等人。$/u.test(text.slice(Math.max(0,m.index-2),m.index+1)))continue;
+      // Punctuation and a superscript citation can share a protected
+      // span. Judge the cut after the whole citation, never inside it.
       while(i<chars.length && styles[i]==="sup") i++;
-      if(i>=chars.length || styles[i]) continue;
+      if(i>=chars.length || styles[i] || math.has(i))continue;
       stops.push(i);
       if(stops.length>160)return;
     }
     stops.push(chars.length);
+    // Do not send "where x ..." above its equation or move the
+    // introduction below. Match the original variable, not just a comma.
+    const pins=new Map();
+    let last=0;
+    for(let i=1;i<count;i++){
+      const name=parts[i].definition;
+      if(!name || parts.some((p,j)=>j!==i && p.definition===name))continue;
+      const cues=Array.from(text.matchAll(/(?:其中|式中)[ \t]*[，,：:]?[ \t]*/gu)).filter(m=>{
+        const at=m.index+m[0].length,end=at+name.length;
+        // "式中" inside a noun is not an introduction. Require a new
+        // clause or a reference after the previous equation lead.
+        const prev=text.slice(Math.max(0,m.index-40),m.index).trimEnd();
+        if(!/[，。；：！？,;:.!?\]】]$/u.test(prev) && styles[offsets.get(m.index)-1]!=="sup" &&
+           !/[：:]\s*\d{1,4}(?:[,，–—−-]\d{1,4})*$/u.test(prev))return false;
+        return text.startsWith(name,at) && !styles[offsets.get(end)] &&
+          !/^[A-Za-zΑ-Ωα-ω\p{N}\p{M}_′″‴⁗’']/u.test(text.slice(end,end+2));
+      });
+      const cut=cues.length===1 && offsets.get(cues[0].index);
+      if(!cut || styles[cut] || math.has(cut))continue;
+      if(cut<=last){pins.clear();break;}
+      pins.set(i,cut);last=cut;
+    }
+    if(typesetter?.measureParagraph && !pins.size){
+      const planned=FulltextParagraphs.continuous(group,result,{offsets,stops,pins,blocked:math},boundaries,fits,typesetter);
+      if(planned)return planned;
+    }
+    if(parts.length>16 || !/\p{Script=Han}/u.test(text))return;
     const tried=new Map();
     let probes=0;
     function attempt(k,start) {
       const key=k+":"+start;
       if(tried.has(key))return tried.get(key);
-      if(probes>60)return;
+      // An impossible definition placement must leave budget for the
+      // ordinary whole-sentence search before trying partial sentences.
+      const limit=pins.size ? 2*count : 61;
+      if(probes>=limit)return;
       const wanted=expected[k+1];
-      const ends=k===count-1 ? [chars.length] : stops.filter(i=>i>=start)
+      const ends=pins.has(k+1) ? [pins.get(k+1)] : k===count-1 ? [chars.length] : stops.filter(i=>i>=start)
         .sort((a,b)=>Math.abs(a-wanted)-Math.abs(b-wanted));
       for(const end of ends) {
-        if(probes>60)break;
+        if(probes>=limit)break;
+        if(end<start)continue;
         const piece=FulltextText.slice(result,start,end);
         if(end>start) {
           probes++;
@@ -756,7 +1124,32 @@ var FulltextFlow = (() => {
       }
       tried.set(key,null);
     }
-    return attempt(0,0);
+    let answer=attempt(0,0);
+    if(!answer && pins.size){pins.clear();tried.clear();answer=attempt(0,0);}
+    // A passable fit can hide a noticeably smaller font in one box.
+    // Test a single neighbouring whole-sentence boundary. Keep both
+    // boxes occupied and reject a smaller size in the receiving box.
+    if(answer && count>1 && probes<=58){
+      let cut=0;
+      for(let i=1;i<count;i++){
+        const a=parts[i-1].block,b=parts[i].block;
+        const left=answer[i-1],right=answer[i],start=cut;
+        cut+=FulltextText.length(left);
+        if(!left || !right || pins.has(i) || [a,b].some(v=>v.rotation || v.beforeEquation || v.leadStyle || v.bold) ||
+           !a.size || !b.size || Math.abs(a.size/b.size-1)>.05)continue;
+        const x=fits(a,left),y=fits(b,right);
+        if(typeof x!=="number" || typeof y!=="number" || Math.min(x,y)>=.90 || Math.max(x,y)<.96)continue;
+        const stop=stops.indexOf(cut),next=stops[stop+(x<y?-1:1)],end=cut+FulltextText.length(right);
+        if(stop<1 || !(next>start && next<end))continue;
+        const moved=FulltextText.slice(result,Math.min(cut,next),Math.max(cut,next));
+        if(/(?:https?:|doi:|\[|<sup>\s*\d|[图圖表式]\s*[（(]?[Ss]?\d|\b(?:fig(?:ure)?s?|tables?|eq(?:uation)?s?|schemes?|refs?)\b|(?:19|20)\d\d[a-z]?\s*[)）])/iu.test(moved))continue;
+        const u=FulltextText.slice(result,start,next),v=FulltextText.slice(result,next,end);
+        if(fits(a,u)>=Math.max(.96,x-.005) && fits(b,v)>=Math.max(.96,y-.005))
+          answer.splice(i-1,2,u,v);
+        break;
+      }
+    }
+    return answer;
   }
 
   // Some journals put a bare figure/table number on its own line.
@@ -780,14 +1173,119 @@ var FulltextFlow = (() => {
     return fits(a.block,p[0]) && fits(b.block,tail) ? [p[0],tail] : undefined;
   }
 
+  // A proportional cut can leave the *middle* of a three-box paragraph
+  // too long. Revisit the previous cut when a later part fails. The budget
+  // bounds expensive Gecko measurements even for very long reviews.
+  function fitSeams(group,result,fits,initial,boundaries,weights,count) {
+    if(!fits || group.parts.length>16 || group.parts.some(p=>!p.block))return initial;
+    const parts=group.parts;
+    const accepts=(i,t)=>!t || fits(parts[i].block,t);
+    if(initial.every((t,i)=>accepts(i,t)))return initial;
+    const stops=boundaries.slice().sort((a,b)=>a.index-b.index);
+    const suffix=Array(weights.length+1).fill(0);
+    for(let i=weights.length-1;i>=0;i--)suffix[i]=suffix[i+1]+Math.max(1,weights[i]);
+    let remaining=Math.min(96,30+8*parts.length);
+    const tested=new Map();
+    function valid(i,a,b) {
+      if(a===b)return true;
+      const key=i+":"+a+":"+b;
+      if(tested.has(key))return tested.get(key);
+      if(!remaining)return false;
+      remaining--;
+      const ok=accepts(i,FulltextText.slice(result,a,b));
+      tested.set(key,ok);
+      return ok;
+    }
+    // First reserve enough room for the far end, using the actual width
+    // and height of each box. A narrow intermediate fragment may need
+    // to stay empty. Never infer that a shorter string fits without a
+    // measurement: punctuation and mathematical groups can wrap differently.
+    function pack(step) {
+      const n=parts.length,last=stops.length-1,cuts=Array(n+1);
+      cuts[0]=0;cuts[n]=last;
+      for(let i=step<0?n-1:0; i>=0 && i<n; i+=step){
+        const j=step<0?i:i+1;
+        const base=cuts[j-step],end=step<0?0:last;
+        const fitsTo=pos=>valid(i,stops[Math.min(base,pos)].index,stops[Math.max(base,pos)].index);
+        if(j===0 || j===n)return fitsTo(end)?cuts:undefined;
+        let lo=0,hi=Math.abs(end-base);
+        while(lo<hi && remaining){
+          const mid=Math.ceil((lo+hi)/2);
+          if(fitsTo(base+step*mid))lo=mid;
+          else hi=mid-1;
+        }
+        if(!remaining)return;
+        cuts[j]=base+step*lo;
+      }
+    }
+    const cuts=pack(-1)||pack(1);
+    if(cuts){
+      // A greedy pack can leave an unnecessary blank column. Move a cut
+      // toward its source proportion only if *both* adjacent boxes fit.
+      for(let i=1;i<parts.length && remaining;i++){
+        const l=cuts[i-1],r=cuts[i+1];
+        const target=count*(1-suffix[i]/suffix[0]);
+        const cost=j=>Math.abs(stops[j].index-target)+stops[j].penalty+
+          (j===l || j===r ? 8 : 0);
+        const choices=[];
+        for(let j=l+1;j<r;j++)if(cost(j)<cost(cuts[i]))choices.push(j);
+        for(const j of choices.sort((a,b)=>cost(a)-cost(b)).slice(0,4)){
+          if(valid(i-1,stops[l].index,stops[j].index) && valid(i,stops[j].index,stops[r].index)){
+            cuts[i]=j;break;
+          }
+        }
+      }
+      return parts.map((_,i)=>FulltextText.slice(result,stops[cuts[i]].index,stops[cuts[i+1]].index));
+    }
+    // The fit function need not be monotonic. A bounded local search
+    // can still rescue feasible punctuation or word boundaries.
+    const tried=new Set();
+    function arrange(i,start) {
+      const key=i+":"+start;
+      if(tried.has(key) || !remaining)return;
+      tried.add(key);
+      const last=i===parts.length-1;
+      const target=start+(count-start)*Math.max(1,weights[i])/suffix[i];
+      const cost=b=>Math.abs(b.index-target)+b.penalty;
+      const options=last ? [{index:count}] :
+        boundaries.filter(b=>b.index>start && b.index<count).sort((a,b)=>cost(a)-cost(b));
+      for(const {index:end} of options) {
+        if(!remaining)return;
+        if(!valid(i,start,end))continue;
+        const tail=last ? [] : arrange(i+1,end);
+        if(tail)return [FulltextText.slice(result,start,end),...tail];
+      }
+    }
+    return arrange(0,0) || initial;
+  }
+
   // Target word order can differ from the source. Partition the single translated
   // paragraph by space/punctuation near the original proportions, never by tags,
   // Latin words or an individual subscript. Concatenation retains the full result.
-  function distribute(group, result, fits) {
+  function distribute(group, result, fits, typesetter) {
     if (result === group.text) return group.parts.map(part => part.text);
     if (group.parts.length === 1) return [result];
+    if(fits){
+      const measure=fits,cache=new Map();
+      fits=(block,text)=>{
+        if(!cache.has(block))cache.set(block,new Map());
+        const widths=cache.get(block);
+        if(!widths.has(text))widths.set(text,measure(block,text));
+        return widths.get(text);
+      };
+      if(measure.emergency===true)fits.emergency=true;
+    }
+    // The final box records the source erasure and link coordinates.
+    // Do not break the translated sentence to fill that narrow box.
+    if(group.parts.at(-1).block?.citationTail){
+      const body={text:group.text,parts:group.parts.slice(0,-1)};
+      return [...distribute(body,result,fits,typesetter),""];
+    }
     const label=separateCaption(group.parts,result,fits);
-    if(label)return label;
+    if(label){
+      group.captionBoundary=label[0];
+      return label;
+    }
     const chars = [], styles = [];
     for (const run of FulltextText.runs(result)) for (const char of run.text) { chars.push(char); styles.push(run.kind); }
     const offsets = new Map();
@@ -799,19 +1297,7 @@ var FulltextFlow = (() => {
       segment => offsets.get(segment.index + segment.segment.length)));
     const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
     const boundaries = [{ index: 0, penalty: 8 }, { index: chars.length, penalty: 8 }];
-    const math = new Set();
-    let position = 0;
-    for (const part of FulltextText.formulaParts(result)) {
-      const end = position + FulltextText.length(part.text);
-      if (part.math) for (let i = position + 1; i < end; i++) math.add(i);
-      position = end;
-    }
-    for (const m of targetText.matchAll(/(?:[α-ωΑ-Ω][′″]?|\b[A-Z][A-Za-z]{0,5})[-‐‑−–][A-Za-z0-9]+(?:[-‐‑−–][A-Za-z0-9]+)*/gu)) {
-      const s = offsets.get(m.index), e = offsets.get(m.index + m[0].length);
-      if (s !== undefined && e !== undefined) for (let i = s + 1; i < e; i++) math.add(i);
-    }
-    const whole=wholeSentences(group,result,chars,styles,math,fits,offsets);
-    if(whole)return whole;
+    const math=FulltextParagraphs.protect(result,targetText,offsets,FulltextText.protectedCuts(result,targetText));
     for (let i = 1; i < chars.length; i++) {
       if (math.has(i) || styles[i - 1] || styles[i]) continue;
       if (/\s/u.test(chars[i - 1]) && !/\s/u.test(chars[i])) boundaries.push({ index: i, penalty: 2 });
@@ -822,13 +1308,45 @@ var FulltextFlow = (() => {
       else if (wordEnds.has(i) && (cjk.test(chars[i - 1]) || cjk.test(chars[i])) &&
         /\p{L}/u.test(chars[i - 1]) && /\p{L}/u.test(chars[i])) boundaries.push({ index: i, penalty: 5 });
     }
+    const whole=wholeSentences(group,result,chars,styles,math,fits,offsets,boundaries,typesetter);
+    if(whole)return whole;
+    // A single long sentence can compare two labelled specimens. Preserve
+    // the source conjunction before cutting through the second specimen.
+    if(fits && group.parts.length===2 && group.parts.every(p=>p.block && !p.block.leadStyle && !p.block.rotation)){
+      const [a,b]=group.parts,first=plain(a.text).match(/\s\(([a-z])\)\s+and$/u);
+      if(first && !/\b(?:fig(?:ure)?s?|tables?)\.?\s*\d/iu.test(plain(group.text))){
+        const labels=s=>Array.from(s.matchAll(/[（(]([a-z])[）)]/gu));
+        const source=labels(plain(group.text)),seen=labels(targetText);
+        if(source.length===2 && seen.length===2 && source.every((v,i)=>v[1]===seen[i][1]) &&
+           source[0][1]===first[1] && source[1][1].charCodeAt(0)===first[1].charCodeAt(0)+1){
+          const edge=seen[0].index+seen[0][0].length,cut=offsets.get(edge+1);
+          if(/[和与與及]/u.test(targetText[edge]) && cut && !styles[cut] && !math.has(cut)){
+            const l=FulltextText.slice(result,0,cut),r=FulltextText.slice(result,cut);
+            if(fits(a.block,l)>=.96 && fits(b.block,r)>=.96)return [l,r];
+          }
+        }
+      }
+    }
+    // If a long list cannot fit in one block, prefer a boundary between
+    // complete funding items over the middle of a name or award number.
+    if(fits && group.parts.length===2 && group.parts.every(p=>p.block) &&
+       fundingJoin(plain(group.parts[0].text),plain(group.parts[1].text).replace(/^of\s+(?=[A-Z][a-z]{2,}\b)/u,""))){
+      const wanted=chars.length*plain(group.parts[0].text).length/Math.max(1,plain(group.text).length);
+      const cuts=Array.from(targetText.matchAll(/[）)]\s*[、，,；;]\s*/gu),m=>offsets.get(m.index+m[0].length))
+        .filter(i=>i>0 && i<chars.length && !styles[i] && !math.has(i))
+        .sort((a,b)=>Math.abs(a-wanted)-Math.abs(b-wanted));
+      for(const cut of cuts.slice(0,8)){
+        const pair=[FulltextText.slice(result,0,cut),FulltextText.slice(result,cut)];
+        if(pair.every((s,i)=>fits(group.parts[i].block,s)))return pair;
+      }
+    }
     const weights = group.parts.map(part => FulltextText.length(part.text));
     const total = weights.reduce((a, b) => a + b, 0);
     const parts = [];
     let start = 0, weight = 0;
     for (let i = 0; i < weights.length - 1; i++) {
       weight += weights[i];
-      const wanted = chars.length * weight / total;
+      const wanted = chars.length * weight / Math.max(1,total);
       const candidates = boundaries.filter(b => b.index >= start);
       let selected = candidates.reduce((best, b) =>
         Math.abs(b.index - wanted) + b.penalty < Math.abs(best.index - wanted) + best.penalty ? b : best);
@@ -869,10 +1387,60 @@ var FulltextFlow = (() => {
       start = selected.index;
     }
     parts.push(FulltextText.slice(result, start));
-    return parts;
+    return fitSeams(group,result,fits,parts,boundaries,weights,chars.length);
   }
 
-  function translator(flow, translate, fits, onDistributed) {
+  // A provider sometimes wraps its reply at a character limit. Undo a
+  // lone mid-clause break before both fit checks and layout. Leave lists,
+  // captions, hard breaks in the source and real paragraph separators alone.
+  function unwrapProse(group,result) {
+    if(!/[\n\r]/.test(result) || /[\n\r]/.test(group.text) ||
+        !group.parts?.some(p=>p.block?.lines?.length>=2) ||
+        group.parts.some(({block:b})=>!b || b.rotation || b.identifier || b.tableCell ||
+          b.leadStyle?.role && b.leadStyle.role!=="lead" || !prose(b)) ||
+        /(?:^|\n)\s*(?:[•●▪■◆▶]|[-–]\s|\(?[0-9ivxIVX]+[.)、]|\([a-z]\)|[（(][一二三四五六七八九十\d]+[）)]|[图表]\s*\d)/u.test(result))return result;
+    return result.replace(/(?<=[\p{Script=Han}，、）])[\t ]*(?:\r\n?|\n)[\t ]*(?=[\p{Script=Han}，。；：、）])/gu,"");
+  }
+
+  // Cross-frame placement uses the same two font floors as a single
+  // frame. Reconsider the entire paragraph only if its final normal plan
+  // failed. A measurement rejected at the comfortable size must not
+  // poison the independent emergency cache, or the other way round.
+  function rescue(group,result,parts,fits,typesetter){
+    const floor=globalThis.FulltextLineBreaker?.minSize,report=group.distribution;
+    if(fits?.supportsEmergency!==true || !floor || report?.ok || !report?.intact ||
+       group.parts.length<2 || group.parts.length>32 || result===group.text ||
+       group.parts.some(p=>!p.block?.size || FulltextParagraphs.barrier(p.block)))return;
+    const reserve=new Map();
+    const measure=(block,text)=>{
+      if(!reserve.has(block))reserve.set(block,new Map());
+      const trials=reserve.get(block);
+      if(!trials.has(text)){
+        const ratio=fits(block,text,true);
+        trials.set(text,Number.isFinite(ratio) && ratio>0 &&
+          ratio*block.size+1e-6>=floor(block.size,true) ? ratio:false);
+      }
+      return trials.get(text);
+    };
+    measure.emergency=true;
+    const trial={...group};
+    delete trial.captionBoundary;delete trial.capacity;delete trial.distribution;
+    const rebuilt=distribute(trial,result,measure,typesetter);
+    if(report.retainedCitation){
+      if(rebuilt.at(-1))return;
+      rebuilt[rebuilt.length-1]=parts.at(-1);
+    }
+    const checked=FulltextParagraphs.verify(trial,result,rebuilt,measure,typesetter);
+    if(!checked.ok || report.retainedCitation && !checked.retainedCitation)return;
+    group.distribution=checked;
+    for(const key of ["capacity","captionBoundary"]){
+      if(Object.hasOwn(trial,key))group[key]=trial[key];
+      else delete group[key];
+    }
+    return rebuilt;
+  }
+
+  function translator(flow, translate, fits, onDistributed, verifyParts, typesetter) {
     const pending = new Map(flow.groups.map(group => {
       let resolve, reject;
       const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -892,7 +1460,33 @@ var FulltextFlow = (() => {
             throw new Error(globalThis.FulltextLocale?.en ? "Empty translation on page " + (number+1) + ", paragraph " + (i+1) + "." :
           "第 " + (number+1) + " 页第 " + (i+1) + " 段译文为空。");
           }
-          const parts=distribute(group,results[i],fits);
+          const result=unwrapProse(group,results[i]);
+          const cache=new Map();
+          const measured=fits && ((block,text)=>{
+            if(!cache.has(block))cache.set(block,new Map());
+            const trials=cache.get(block);
+            if(!trials.has(text))trials.set(text,fits(block,text));
+            return trials.get(text);
+          });
+          const proposed=distribute(group,result,measured,typesetter);
+          let parts=verifyParts ? verifyParts(group,result,proposed,()=>distribute(group,result),measured) : proposed;
+          const report=FulltextParagraphs.verify(group,result,parts,measured,typesetter);
+          if(!report.intact || report.joins.some(j=>!j.safe)){
+            // A late validation callback may have changed the cut. Only
+            // switch to a verified alternative. Preserve the full text even
+            // when a separate overflow pass must fit the remaining ink.
+            const retry=distribute(group,result,measured);
+            if(report.retainedCitation && !retry.at(-1))retry[retry.length-1]=parts.at(-1);
+            const candidate=FulltextParagraphs.verify(group,result,retry,measured,typesetter);
+            if(candidate.intact && candidate.joins.every(j=>j.safe))parts=retry;
+            else {
+              const i=group.parts.findIndex(p=>p.block && !p.block.citationTail && measured?.(p.block,result));
+              const tail=report.retainedCitation?parts.at(-1):"";
+              parts=group.parts.map((_,k)=>k===Math.max(0,i)?result:k===group.parts.length-1?tail:"");
+              FulltextParagraphs.verify(group,result,parts,measured,typesetter);
+            }
+          }
+          if(!group.distribution.ok)parts=rescue(group,result,parts,fits,typesetter)||parts;
           onDistributed?.(group,parts);
           pending.get(group).resolve(parts);
         }
@@ -905,5 +1499,5 @@ var FulltextFlow = (() => {
     };
   }
 
-  return { plan, distribute, translator, keepRunningTitles };
+  return { plan, distribute, translator, keepRunningTitles, _test:{unwrapProse} };
 })();

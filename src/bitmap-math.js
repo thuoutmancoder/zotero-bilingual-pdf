@@ -80,6 +80,8 @@ var FulltextBitmapMath=(()=>{
     }
     // Locate a real inter-line gap in the image masks. Keep both sides
     // of each fraction together even if the numerator is a single digit.
+    const ir=globalThis.FulltextMathDocument,items=[...art,...unit],slots=ir?.material(items,"bitmap");
+    if(slots?.unresolved)return;
     const rows=[[]];let end=-Infinity;
     for(const g of art) {
       const prev=rows.at(-1);
@@ -98,8 +100,11 @@ var FulltextBitmapMath=(()=>{
       if(!text || i && !/^(?:=|\\times|[+-])/.test(text))return;
       source+=text;
     }
+    if(ir&&!ir.placement(items,order))return;
     for(const [i,g] of order.entries())g.order=i;
-    return {glyphs,art,extra:[],rules:mark.rules,rect:run.fullRect,latex:source,bitmap:true};
+    const result={glyphs,art,extra:[],rules:mark.rules,rect:run.fullRect,latex:source,bitmap:true};
+    if(order.mathDocument)Object.defineProperty(result,"structure",{value:order.mathDocument});
+    return slots?ir.bind(result,slots):result;
   }
   return {isolate,read};
 })();

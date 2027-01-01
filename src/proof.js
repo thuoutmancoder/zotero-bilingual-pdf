@@ -5,12 +5,17 @@
 // perform. A quality warning is never an instruction to fabricate a value.
 var FulltextProof = (() => {
   const labels = {
+    sourceRatio:"原文比值前的左括号可能未闭合，请核对分母范围",
+    sourceTrend:"原文的变化方向与所列数值可能矛盾，已保留原文表述",
     source:"原文符号与物理量或元素名称可能矛盾，请对照公式、图表",
     bond:"可能把双键提取为双横线，请核对原图",
     charge:"离子电荷或价态与原文不同",
     prime:"材料参数的单撇、双撇或下标与原文不同",
     quantity:"量值、正负号、指数或单位可能遗漏",
+    valueOrder:"两项数值的顺序与原文相反，请核对对应关系",
+    coefficient:"系数可能重复，请核对两项条件与公式的对应关系",
     ref:"引文编号或出现次数不符",
+    doi:"DOI 链接缺失或地址与原文不同",
     year:"履历、年份或时间段不完整",
     bio:"作者简介中的任职或研究方向可能被截断",
     scope:"原文的否定或限定条件可能漏译",
@@ -25,7 +30,7 @@ var FulltextProof = (() => {
   const han = /\p{Script=Han}/u;
   const count = (s,re) => (s.match(re)||[]).length;
   const text = s => FulltextText.plain(s).normalize("NFKC").replace(/\s+/gu," ");
-  const tidy = s => FulltextText.joinIndexFragments(s).replace(/，/g,"、").normalize("NFKC").replace(/[\u00ad\u200b]/gu,"")
+  const tidy = s => FulltextText.joinIndexFragments(FulltextText.joinDOIResolver(s)).replace(/，/g,"、").normalize("NFKC").replace(/[\u00ad\u200b]/gu,"")
     .replace(/(?:https?:\/\/|www\.)[A-Za-z0-9_./?&:;+=#,~%()-]+/gi," ")
     .replace(/(?<=\d),(?=\d{3}(?!\d))/g,"").replace(/−|–|—/g,"-");
   const order = list => list.sort().join("\n");
@@ -42,11 +47,29 @@ var FulltextProof = (() => {
   const units = "(?:[kMGT]?Hz|[mncpμµk]?m|[μµmnp]?s|[μµmk]?W|[kMGT]?Pa|[kM]?J|[μµmk]?A|[kM]?V|[kM]?eV|k?Oe|m?T|dB|[μµm]?L|[kmμµ]?g|mol|emu|K|°\\s*C|%)";
   const measurements = new RegExp("(?<![.\\dA-Za-z])([+-]?\\s*\\d{1,10}(?:\\.\\d{1,10})?)(?:\\s*[x×·]\\s*10\\s*(?:<sup>\\s*)?([+-]?\\s*\\d{1,3})(?:\\s*</sup>)?)?\\s*("+units+")(?![A-Za-z\\d])","gu");
   function quantities(raw) {
+    raw=FulltextIntegrity.dimensionPunctuation(raw);
     const s = tidy(raw.replace(/(?:19|20)\d{2}s\b/g," ").replace(/(\d)\.\s+(\d)(?=\s*(?:emu|GHz|MPa|nm|mm)\b)/g,"$1.$2"))
+      // An article after a caption number isn't an ampere. A dash
+      // linking successive elements of an alloy isn't a negative sign.
+      .replace(/^(\s*(?:Table|Fig(?:ure)?\.?)\s+\d+[a-z]?)\s+A\s+(?=[a-z]{3})/iu,"$1 ")
+      .replace(/([（(][A-Z][a-z]?[)）]?)\s*-\s*(?=\d+(?:\.\d+)?\s*(?:wt|at)\.?\s*%)/gu,
+        (s,elem)=>FulltextText.isElementSymbol(elem.replace(/[()（）]/g,""))?elem+" ":s)
       .replace(/<sup>\s*(?:[°◦º]|o(?=<\/sup>\s*[CF]))\s*<\/sup>/g,"°")
       .replace(/(?<=\d)\s*(?:at|wt)\s*[.]?\s*%/giu,"% ")
-      .replace(/(?<![°º◦A-Za-z0-9])(?:C|N|O|Si|Co|Fe|Ni|F)\s+([12]s)\b/g,
-        (match,orbital,i,t)=>/(?:[°º◦]\s*|\d\s*)$/.test(t.slice(Math.max(0,i-8),i)) ? match : "orbital"+orbital)
+      .replace(/(?<![°º◦A-Za-z0-9])(?:C|N|O|Si|Co|Fe|Ni|F)\s+([12])(\s*)s\b/g,
+        (match,n,gap,i,t)=>{
+          if(/(?:[°º◦]\s*|\d\s*)$/.test(t.slice(Math.max(0,i-8),i)))return match;
+          // The PDF can space out an orbital as "O 1 s". Treat the
+          // spaced form as an orbital only in a spectroscopy context.
+          const context=gap && t.slice(Math.max(0,i-120),i+100);
+          // Some captions name the core levels without mentioning XPS.
+          // Require a high-resolution label AND a sequence of orbitals.
+          const levels=gap && /\bhigh[- ]resolution\b|高分辨/u.test(context.toLowerCase()) &&
+            /\b(?:C|N|O|Si|Co|Fe|Ni|F)\s+[12]\s*s\s*[,、，]\s*(?:C|N|O|Si|Co|Fe|Ni|F)\s+[12]\s*s\b/u.test(context);
+          if(gap && !levels && !/\b(?:XPS|photoelectron|spectr(?:a|um|oscopy)|binding energ(?:y|ies)|eV)\b|能谱|光谱|高分辨谱|结合能|轨道/iu
+              .test(context))return match;
+          return "orbital"+n+"s";
+        })
       .replace(/(?<=\d)\s*(?:-|~|至|到|～)\s*(?=[+-]?\s*\d)/gu," ")
       .replace(/(?<=\d)\s*-\s*(?=[+-]\s*\d)/gu," ");
     return Array.from(s.matchAll(measurements)).filter(m=>!(m[3]==="T" && /\b[12][TH]\b.{0,35}(?:phase|coordination)|\b2H\b/.test(s) || m[3]==="%" && /<\/sub>$/.test(s.slice(Math.max(0,m.index-8),m.index)))).map(m =>
@@ -57,6 +80,7 @@ var FulltextProof = (() => {
       /\b(?:he|she) (?:is|was|joined|served as)\b.{0,65}\b(?:professor|fellow|researcher|university|institute)\b/i.test(s);
   }
   function conflict(s) {
+    if (FulltextScholarly.relativePair?.(s)?.conflict) return true;
     s=s.replace(/\bpermittivity\s*(?:\/|and)\s*permeability\s*\(\s*[εϵ][′″'’”]*\s*(?:\/|and)\s*μ[′″'’”]*\s*\)/gi," ")
       .replace(/\bpermeability\s*(?:\/|and)\s*permittivity\s*\(\s*μ[′″'’”]*\s*(?:\/|and)\s*[εϵ][′″'’”]*\s*\)/gi," ");
     return /\bpermeability\s*[(（]?\s*[εϵ](?:[′″'’”~]|\s*[,，)])/i.test(s) ||
@@ -77,7 +101,7 @@ var FulltextProof = (() => {
   function lostNegation(en,zh) {
     // Compare aligned clauses only when the segmentation agrees. Never
     // assume that Chinese sentence boundaries exactly mirror English.
-    const source=en.trim().split(/[.!?](?:\[?[0-9,–−-]+\]?)?\s+(?=[A-Z])/);
+    const source=en.trim().split(/[.!?](?:\[?[0-9,–−-]+\]?)?\s+(?=(?:\d{1,2}\s+)?[A-Z])/);
     const target=zh.trim().replace(/[。！？]$/u,"").split(/[。！？]/u);
     const missing=(s,t)=>/\b(?:was|were|did|is|does|do|are|can|could|has|had|have)\s+not\s+(?!only|necessarily|just|limited)|\b(?:cannot|unchanged)\b/i.test(s) &&
         !/(?:不|未|无|否|没有|保持|难以|稳定|避免|仍[然为]|维持|缺乏|排除|并非|而非|绝非|忽略|无法|一致|相同)/u.test(t);
@@ -102,13 +126,33 @@ var FulltextProof = (() => {
     }
     return terms;
   }
+  // An exact two-value swap can indicate a lost association. A translator
+  // may also have reordered the subjects, so never move or rewrite values.
+  function reversedPair(en,zh,src,dst) {
+    if (src.length===2 && dst.length===2 && src[0]!==src[1] &&
+        src[0]===dst[1] && src[1]===dst[0] &&
+        /\brespectively\b/i.test(en) && /分[别別]/u.test(zh)) {
+      const unit=s=>s.replace(/^[+-]?\d+(?:\.\d+)?/u,"");
+      return unit(src[0])===unit(src[1]);
+    }
+    // For a unitless transition require the same directional construction
+    // and exactly two explicit decimals on each side.
+    if (src.length || dst.length || !/\bfrom\b/i.test(en) || !/[从從由]/u.test(zh)) return false;
+    const pair=s=>s.replace(/[−–]/g,"-").match(/[+-]?\d+(?:\.\d+)?/gu)||[];
+    const a=pair(en),b=pair(zh);
+    return a.length===2 && b.length===2 && a[0]!==a[1] && a[0]===b[1] && a[1]===b[0] &&
+      /\bfrom\s+[+−-]?\d+\.\d+\s+to\s+[+−-]?\d+\.\d+/iu.test(en) &&
+      /[从從由]\s*[+−-]?\d+\.\d+\s*(?:提高|上升|下降|降低|增[加大]?|减[少小]?|升|降)?[至到]\s*[+−-]?\d+\.\d+/u.test(zh);
+  }
   function inspect(source,draft,meta={}) {
     if (source.length>32000 || draft.length>32000 || han.test(source)) return [];
     const en=text(source), zh=text(draft), issues=[];
     const words=count(en,/\b[A-Za-z]{2,}\b/g);
     const prose=count(zh,/\p{Script=Han}/gu);
     if (!words && !prose) return issues;
-    if (conflict(en)) issues.push("source");
+    if (meta.mixedSalt || meta.oddBond || conflict(en)) issues.push("source");
+    if (FulltextText.openQuotient(source)) issues.push("sourceRatio");
+    if (FulltextScholarly.sourceTrend(source)) issues.push("sourceTrend");
     if (/(?:\b[CNOS]––[CNOS]\b|,––)/.test(en) && /(?:\b[CNOS]––[CNOS]\b|[,，]––)/.test(zh)) issues.push("bond");
     if (ionWarnings(source,draft)) issues.push("charge");
     if (/[εϵɛμµ]/u.test(source) && /[′″‴ʹʺ'’"”]/u.test(source+draft)) {
@@ -116,7 +160,11 @@ var FulltextProof = (() => {
       if (order(components(source))!==order(components(draft))) issues.push("prime");
     }
     if (FulltextIntegrity.missingReferences(source,draft)) issues.push("ref");
-    if (FulltextIntegrity.missingDecimals(tidy(source.replace(/:\/\/\s+/g,"://")),tidy(draft.replace(/:\/\/\s+/g,"://"))) || missing(quantities(source),quantities(draft)) ||
+    if (missing(FulltextText.doiAddresses(source),FulltextText.doiAddresses(draft))) issues.push("doi");
+    const srcAmounts=quantities(source),dstAmounts=quantities(draft);
+    if (reversedPair(en,zh,srcAmounts,dstAmounts)) issues.push("valueOrder");
+    if (FulltextScholarly.coefficientEcho(source,draft)) issues.push("coefficient");
+    if (FulltextIntegrity.missingDecimals(tidy(FulltextIntegrity.dimensionPunctuation(source).replace(/:\/\/\s+/g,"://")),tidy(draft.replace(/:\/\/\s+/g,"://"))) || missing(srcAmounts,dstAmounts) ||
         missing(exponentUnits(source),exponentUnits(draft))) issues.push("quantity");
     const bio=biography(en);
     if (bio) {
@@ -127,10 +175,12 @@ var FulltextProof = (() => {
           /\bprofessor\b/i.test(en) && !/教授/.test(zh)) issues.push("bio");
     }
     const tail = zh.trim().replace(/(?:\[[\d,–−-]+\]|[。.!！？])\s*$/u,"");
-    if (words >= 7 && /[.!?]\s*$/.test(en) && !/(?:饱和|缓和|温和|中和|涉及|提及|波及|普及)$/.test(tail) &&
+    if (words >= 7 && /[.!?]\s*$/.test(en) && !/(?:之和|总和|加和|求和|饱和|缓和|温和|中和|涉及|提及|波及|普及)$/.test(tail) &&
         (/(?:和|与|及|而|分别|通过|所示的|包括|其中|由于|随后|从而|则为|[，、（(])$/.test(tail) ||
          !/[。！？.!?]$/.test(zh.trim()) && /(?:的|为|并|由|在)$/.test(tail) && !/(?:存在|行为|认为|均为目标的)$/.test(tail))) issues.push("tail");
-    if (words>=18 && (prose<words*.38 && zh.length<en.length*.19 || words>70 && prose<words*.22) &&
+    const oneWord=words>=12 && prose<=2 && zh.trim().length<=5 && /[.!?]$/.test(en.trim()) &&
+      /\b(?:was|were|is|are|using|during|obtained|observed|measured)\b/i.test(en);
+    if ((oneWord || words>=18 && (prose<words*.38 && zh.length<en.length*.19 || words>70 && prose<words*.22)) &&
         !/^(?:author contributions|copyright|data availability|see supplementary|declaration|supporting information)\b/i.test(en)) issues.push("short");
     if (lostNegation(en,zh)) issues.push("scope");
     if (prose && (/\b(?:the|which|this|these|that|with|can|were|was|using|therefore)\s+(?:[a-z]{2,}\s+){3}[a-z]{2,}\b/.test(zh) ||
@@ -196,12 +246,13 @@ var FulltextProof = (() => {
     const tags = Array.from(raw.matchAll(/<su[bp]>[^<>]{1,60}<\/su[bp]>/gu),m=>token(m[0]));
     const atoms=raw.match(/[α-ωΑ-Ωϵ]′*|[≤≥=≠≈≡∑√∫±÷×]|(?<![A-Za-z])(?:[A-Z][a-z]?\d*){2,10}(?![A-Za-z])|\b[A-Z]{1,6}\d+[A-Z0-9]*\b/gu)||[];
     const signs = (raw.match(/(?:<\/sup>|<\/sub>|[A-Za-zα-ω])\s*[-+]\s*(?=[A-Za-zα-ω])/gu)||[]).map(token);
-    const urls=(s.match(/(?:https?:\/\/|www\.)[A-Za-z0-9_./?&:;+=#,~%()-]+/gi)||[]).map(u=>u.replace(/[.,;]+$/,""));
+    const urls=(FulltextText.joinDOIResolver(s).match(/(?:https?:\/\/|www\.)[A-Za-z0-9_./?&:;+=#,~%()-]+/gi)||[]).map(u=>u.replace(/[.,;]+$/,""));
     const refs=(raw.match(/\[\s*\d[\d.,; \-]*\]/g)||[]).map(token);
     const elements=(raw.match(/(?<![A-Za-z])[A-Z][a-z](?![A-Za-z])/g)||[])
       .filter(s=>FulltextText.isElementSymbol(s) && !/^(?:He|As|At|In|No|Am|Be|To)$/.test(s));
     const operators=(raw.replace(/<\/?su[bp]>/g,"").match(/[<>±≤≥≶]/g)||[]);
-    const miller=Array.from(raw.matchAll(/\((?:\d̅?){3,4}\)/gu),m=>m[0]);
+    const miller=FulltextText.barredIndices(raw,true)
+      .filter(t=>t.key!==t.bare || /^\(\d{3,4}\)$/u.test(t.text)).map(t=>t.key);
     return { numbers, tags, atoms, elements, primes:primeTerms(s), indices:indices(s), powers:exponentUnits(s), operators, miller,
       signs, urls, refs, amounts:quantities(s) };
   }
@@ -217,7 +268,7 @@ var FulltextProof = (() => {
         /^\s*(?:译文|校订(?:后|结果)|修订(?:后|结果)|以下是|解释|注[:：]|抱歉|对不起|无法翻译|请提供)/.test(candidate)) return false;
     if (candidate===draft) return true;
     const before=inspect(source,draft,meta);
-    if (before.some(c=>c==="source" || c==="bond")) return false;
+    if (before.some(c=>c==="source" || c==="sourceTrend" || c==="sourceRatio" || c==="bond")) return false;
     const after=inspect(source,candidate,meta);
     if (after.some(c=>!before.includes(c)) || requireImprovement && after.length>=before.length) return false;
     const s=signature(source), a=signature(draft), b=signature(candidate);

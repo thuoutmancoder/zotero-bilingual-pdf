@@ -3,7 +3,7 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const context=vm.createContext({TextEncoder});
-for(const name of ["fonts","inline-math","text","printed-math","equations"])
+for(const name of ["science","math-document","scientific-spans","fonts","inline-math","text","printed-math","equations"])
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/"+name+".js"),"utf8"),context);
 const {FulltextText:T,FulltextEquations:E}=context;
 const sample=require("./fixtures/reaction-geometry.json");

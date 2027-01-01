@@ -10,7 +10,7 @@ const test = require("node:test");
 const samples = require("./fixtures/display-math.json");
 let cloudCalls=0;
 const env = vm.createContext({TextEncoder, FulltextProviders:{connect(){cloudCalls++;}}, XMLHttpRequest:class { constructor(){cloudCalls++;} }});
-for (const name of ["fonts","text","reading","layout","formula-ink","equations"]) {
+for (const name of ["science","math-document","scientific-spans","paragraphs","line-breaker","fonts","text","reading","layout","formula-ink","equations"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../src",name+".js"), "utf8"), env);
 }
 const ink = env.FulltextFormulaInk;

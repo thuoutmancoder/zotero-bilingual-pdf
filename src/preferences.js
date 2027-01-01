@@ -53,7 +53,7 @@
       };
       el("usage-rows").replaceChildren(
         row("翻译",categories.translation),row("自动重试",categories.retry),
-        row("校订",categories.review),row("公式",categories.formula),
+        row("校订",categories.review),row("公式",categories.formula),row("视觉定位",categories.vision),
         row("连接测试",categories.test),row("合计",total,true));
       const subtotal = (label,count,size) => t(label)+" "+count+(english?" · ":" 次 · ")+fmt(size);
       const localSize = local.sent + local.received;
@@ -224,18 +224,40 @@
     }
     populate(menu, data.providers, data.selected);
     const message = msg => { status.textContent = t(msg); };
-    let revision = 0, busy = false, loaded = false;
+    let revision = 0, busy = false, loaded = false, visual = false;
+    function refreshDetection(){
+      const mode=el("detection");
+      const enabled=visual&&mode.value==="vision";
+      mode.disabled=busy||!loaded||!visual;
+      for(const name of ["vision-label","vision-fields"])el(name).hidden=!enabled;
+      for(const name of ["test-vision","vision-model"])el(name).disabled=!enabled||busy||!loaded;
+      el("detection-note").textContent=t(!visual?
+        "视觉定位适用于支持图片输入的 OpenAI 兼容接口和 Ollama。当前服务使用本地识别。":enabled?
+        "识别前会先传一张数字测试图。验证通过后，将每页缩略图发送给上方接口定位公式和段落，可能额外计费。插件核验原文字形和版面，接口不支持或结果无效时自动使用本地识别。":
+        "在本机判断公式、分栏和段落。翻译服务仅接收待译文字，另行允许的公式文件上传除外。");
+    }
+    el("detection").addEventListener("command",refreshDetection);
+    for(const field of ["url","model"])el(field).addEventListener("input",()=>{
+      if(el("detection").value!=="vision")return;
+      el("detection").value="local";
+      refreshDetection();
+      message("已修改接口或模型，请重新选择是否启用视觉定位。");
+    });
     function lock() {
       for (const k of ["apply","test","save-editor","forget","url","model","region","from","to","visible","key","clear-key"]) {
         el(k).disabled = busy || !loaded;
       }
       menu.disabled = busy;
+      refreshDetection();
       setup.lock(busy || !loaded);
     }
     async function show() {
       const token = ++revision;
       const name = menu.value;
       loaded = false;
+      visual=false;
+      el("detection").value="local";
+      el("vision-model").value="";
       lock();
       for (const k of ["url","key","model","region","from","to"]) el(k).value = "";
       el("url").type = "password";
@@ -251,6 +273,9 @@
       }
       if (token !== revision || name !== menu.value || !root.isConnected) return false;
       loaded = true;
+      visual=!!spec.visual;
+      el("detection").value=visual&&spec.detection==="vision"?"vision":"local";
+      el("vision-model").value=spec.visionModel||"";
       lock();
       for (const node of root.querySelectorAll("[data-sfb]")) {
         const type = node.getAttribute("data-sfb");
@@ -282,13 +307,14 @@
     }
     function fields() {
       const f = { provider: menu.value,
+        detection: visual?el("detection").value:"local", visionModel: el("vision-model").value,
         clearKey: el("clear-key").checked };
       for (const k of ["url", "key", "model", "region", "from", "to"]) f[k] = el(k).value;
       return f;
     }
     menu.addEventListener("command", show);
     el("visible").addEventListener("command", () => { el("url").type = el("visible").checked ? "text" : "password"; });
-    for (const name of ["apply","test","save-editor","forget"]) el(name).addEventListener("command", async () => {
+    for (const name of ["apply","test","test-vision","save-editor","forget"]) el(name).addEventListener("command", async () => {
       if (busy || !loaded) return;
       const config = fields();
       busy = true;
@@ -297,6 +323,9 @@
         if (name === "test") {
           message("正在发送一句测试文字…");
           message(await api.test(config));
+        } else if (name === "test-vision") {
+          message("正在发送随机数字测试图…");
+          message(await api.testVision(config));
         } else if (name === "save-editor") {
           await api.saveEditor(config.provider,config);
           if (await show()) message("已保存模型配置，主翻译服务不变。");
@@ -375,12 +404,29 @@
       el("summary").textContent=job ? t(job.summary)+(job.more ?
         (english ? " Additional records not shown · "+job.more : " 另有 "+job.more+" 条记录未显示。") : "") : t("没有校订记录。");
       const labels=values=>values.map(t).join(english?", ":"、");
+      if(job?.diagnostics?.length){
+        const details=node("details");
+        details.style.cssText="padding:.6em .15em";
+        details.append(node("summary",english?"How this PDF was processed":"查看识别与排版统计"));
+        const counts=node("dl");
+        counts.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:.35em 1em;margin:.65em 0";
+        for(const row of job.diagnostics){
+          const value=node("dd",String(row.n));
+          value.style.cssText="text-align:right;font-variant-numeric:tabular-nums;margin:0";
+          counts.append(node("dt",row.name),value);
+        }
+        details.append(counts,node("p",english?
+          "Counts reflect processing decisions. A rejected reading can be replaced by a verified alternative.":
+          "这里统计了识别和排版过程中的判断。有些候选读数被舍弃后，插件会采用通过核验的其他读数。"));
+        list.append(details);
+      }
       for (const row of job?.items || []) {
         const details=node("details");
         details.style.cssText="padding:.6em .15em;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent)";
         const pages=row.end>row.page?row.page+"–"+row.end:row.page;
         const message=row.issues.length?t("待核对")+" · "+labels(row.issues):labels(row.edits)||t(row.status);
-        const role=english && row.display ? row.role.replace(/^独立公式/,t("独立公式")).replace(/反应式$/,t("反应式")) : t(row.role);
+        const role=english && row.display && /^独立公式/.test(row.role) ?
+          row.role.replace(/^独立公式/,t("独立公式")).replace(/反应式$/,t("反应式")) : t(row.role);
         const headline=node("summary",(english ? "Page "+pages : "第 "+pages+" 页")+" · "+role+" · "+message);
         headline.style.cursor="pointer";
         details.appendChild(headline);

@@ -17,13 +17,41 @@ from tools import guide, release, verify_release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_pdf_parser_patch_scope(self):
+        """Reverse the two documented edits and verify every upstream byte."""
+        data = (ROOT / "src/vendor/pdf-lib.min.js").read_bytes()
+        names = rb't.replace(/#([\dABCDEF]{2})/gi,'
+        patch = (
+            b'var t=this.context.trailerInfo,e=this.dict,n=void 0===e.get(Fo.of("Root"),!0)?t:{},'
+            b'r=function(t){var r=Fo.of(t);return void 0===e.get(r,!0)?n[t]:e.get(r)};'
+            b'return this.alreadyParsed=!0,this.context.trailerInfo={Root:r("Root"),'
+            b'Encrypt:r("Encrypt"),Info:r("Info"),ID:r("ID")},this.parseEntries()'
+        )
+        original = (
+            b'return this.alreadyParsed=!0,this.context.trailerInfo={Root:this.dict.get(Fo.of("Root")),'
+            b'Encrypt:this.dict.get(Fo.of("Encrypt")),Info:this.dict.get(Fo.of("Info")),'
+            b'ID:this.dict.get(Fo.of("ID"))},this.parseEntries()'
+        )
+        self.assertEqual(data.count(names), 1)
+        self.assertEqual(data.count(patch), 1)
+        restored = data.replace(names, names.replace(b"/gi,", b"/g,")).replace(patch, original)
+        self.assertEqual(sha256(restored).hexdigest(),
+                         "0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e3bc694f")
+
     def test_standalone_installable(self):
         files = build.read_sources()
         manifest = json.loads(files["manifest.json"])
         extension = manifest["applications"]["zotero"]["id"]
         self.assertEqual(extension, "zotero-bilingual-pdf@local.zotero")
-        self.assertEqual(51, len(files))
+        self.assertEqual(60, len(files))
+        self.assertIn("scan-evidence.js", files)
+        self.assertIn(b'loadPackaged("scan-evidence.js")', files["bootstrap.js"])
+        self.assertIn("verification.js", files)
+        self.assertIn(b'loadPackaged("verification.js")', files["bootstrap.js"])
         self.assertIn("reader-links.js", files)
+        self.assertIn("reference-view.js", files)
+        self.assertLess(files["bootstrap.js"].index(b'loadPackaged("reference-view.js")'),
+                        files["bootstrap.js"].index(b'loadPackaged("reader-links.js")'))
         self.assertFalse(any(n.startswith(("tests/", "tools/", "docs/", "local-ai/")) for n in files))
         self.assertEqual(7, len(build.VENDOR))
         self.assertEqual(len(set(files)), len({n.casefold() for n in files}))
@@ -110,15 +138,22 @@ class ReleaseTests(unittest.TestCase):
         with TemporaryDirectory() as d:
             root=Path(d)
             data=dict(ok=True,sourcePreserved=True,xpi="a"*64,setup={"passed":True},searchMatches=[1,1,1],
-                      convertedSplit=1,locale="en-US",zotero="11.0",platform="fixture",outputs={},
+                      convertedSplit=1,locale="en-US",zotero="11.0",platform="fixture",outputs={},conversions={},
                       meter=dict(requests=8,sent=101,received=202,pending=0,failed=0))
-            for name in verify_release.OUTPUTS:
+            for name in verify_release.OUTPUTS | verify_release.CONVERSIONS:
                 f=root/(name+".pdf")
                 f.write_bytes(b"%PDF-1.7\n"+name.encode())
-                data["outputs"][name]=release.digest(f)
+                data["outputs" if name in verify_release.OUTPUTS else "conversions"][name]=release.digest(f)
             (root/"Summary.json").write_text(json.dumps(data),"utf8")
             report=verify_release.desktop(root,data["xpi"])
             self.assertEqual(report["formats"],6)
+            self.assertEqual(report["conversions"],3)
+            restored=root/"RestoredDual.pdf"
+            payload=restored.read_bytes()
+            restored.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"RestoredDual"):
+                verify_release.desktop(root,data["xpi"])
+            restored.write_bytes(payload)
             with self.assertRaisesRegex(ValueError,"desktop|desk tests"):
                 verify_release.verify_matrix([report]*4)
             with self.assertRaisesRegex(ValueError,"XPI"):

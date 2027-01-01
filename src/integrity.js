@@ -7,10 +7,11 @@ var FulltextIntegrity = (() => {
   const strip = s => FulltextText.plain(s).normalize("NFKC")
     .replace(/⟦ZFM\d+⟧|【ZFM\d+】|\s+/gu, "");
 
+  const numericRef=/\[\s*(\d{1,4}(?:\s*[,;–—−-]\s*\d{1,4}){0,48})\s*\]/gu;
   function citations(text) {
     const ids = [];
     const raw = FulltextText.plain(text).normalize("NFKC");
-    for (const m of raw.matchAll(/\[\s*(\d{1,4}(?:\s*[,;–—−-]\s*\d{1,4}){0,48})\s*\]/gu)) {
+    for (const m of raw.matchAll(numericRef)) {
       for (const range of m[1].split(/[,;]/)) {
         const [a,b] = range.split(/[–—−-]/).map(Number);
         // A loop is deliberately bounded even for malformed journal IDs.
@@ -25,6 +26,36 @@ var FulltextIntegrity = (() => {
   function missingReferences(input, output) {
     const expected = citations(input);
     return !!expected && expected !== citations(output);
+  }
+
+  // Reissue a single affected chunk using the same opaque markers
+  // as equations. Existing IDs may start above zero after chunking.
+  // Never insert a missing citation heuristically into a translation.
+  function citationGuard(input) {
+    const markers=[...input.matchAll(/⟦ZFM(\d+)⟧/g)].map(m=>+m[1]);
+    const base=markers.reduce((max,n)=>Math.max(max,n+1),0);
+    if(!Number.isSafeInteger(base) || base>100000)return null;
+    const labels=[];
+    const protectedText=input.replace(numericRef,raw=>{
+      labels.push(raw);
+      return "⟦ZFM"+(base+labels.length-1)+"⟧";
+    });
+    if(!labels.length || labels.length>96)return null;
+    const quantities=s=>(strip(s.replace(numericRef," ")).match(/\d+(?:\.\d+)?/g)||[]).sort().join("|");
+    return {input:protectedText, restore(reply) {
+      const remaining=new Set(markers);
+      let cursor=0,invalid=false;
+      const result=reply.replace(/⟦ZFM(\d+)⟧/g,(token,id)=>{
+        if(+id<base && remaining.delete(+id))return token;
+        if(+id!==base+cursor || cursor>=labels.length){invalid=true;return "";}
+        return labels[cursor++];
+      });
+      if(invalid || remaining.size || cursor!==labels.length ||
+          FulltextText.hasPhantomMarker(result.replace(/⟦ZFM\d+⟧/g,"")) ||
+          missingReferences(input,result) || missingDecimals(input,result) ||
+          quantities(input)!==quantities(result))return null;
+      return result;
+    }};
   }
 
   // When the provider is given a tiny fragment between protected symbols,
@@ -56,10 +87,18 @@ var FulltextIntegrity = (() => {
   // Compare numerical measurements on the *same* chunk only. Ignore
   // citation IDs, URL components, equation references and transport
   // markers. A provider may legitimately remove trailing decimal zeros.
+  // In parallel descriptions of two physical thicknesses the second
+  // verb may be replaced by a spaced typographic dash. Only recognize
+  // this construction with two lengths. A true minus, a difference
+  // and a temperature must still be checked with their original sign.
+  function dimensionPunctuation(s) {
+    if(!/\bthickness\b/i.test(s))return s;
+    return s.replace(/(\bthickness\b[^.;\n]{0,88}\b(?:was|is|of)\s+\d+(?:\.\d+)?\s*(?:[μµncm]?m)\s*,?\s+(?:whilst|while|whereas|and)\s+(?:the\s+)?thickness\b[^.;=\n]{0,88})\s+[–—]\s+(?=\d+(?:\.\d+)?\s*[μµncm]?m\b)/gi,"$1 ");
+  }
   function missingDecimals(input,output) {
     // A sentence ending in a figure number and a superscript citation
     // does not encode a decimal measurement (e.g. Fig. 43.<sup>218</sup>).
-    const values=s=>Array.from(FulltextText.plain(s
+    const values=s=>Array.from(FulltextText.plain(FulltextText.joinDOIResolver(dimensionPunctuation(s))
       // Keep a raised citation from joining the next sentence's
       // measurement or the last stoichiometric index at a full stop.
       .replace(/<sup>\[?\d{1,4}[a-z]?(?:[,\s–−-]+\d{1,4}[a-z]?)*\]?<\/sup>/gu," $& ")
@@ -80,6 +119,6 @@ var FulltextIntegrity = (() => {
     return false;
   }
 
-  return { missingReferences, missingDecimals, improbableFragment, suspiciousBatchPair };
+  return { citationGuard, missingReferences, missingDecimals, dimensionPunctuation, improbableFragment, suspiciousBatchPair };
 })();
 

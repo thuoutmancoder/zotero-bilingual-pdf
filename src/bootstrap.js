@@ -6,7 +6,7 @@ const { ConsoleAPI } = ChromeUtils.importESModule("resource://gre/modules/Consol
 var console = new ConsoleAPI({ prefix: "zotero-双语全文翻译" });
 
 const ADDON_ID = "zotero-bilingual-pdf@local.zotero";
-let MENU_LABEL, COMPARE_LABEL, SPREAD_LABEL, EXPORT_LABEL;
+let MENU_LABEL, COMPARE_LABEL, SPREAD_LABEL, DUAL_LABEL, COLUMN_DUAL_LABEL, EXPORT_LABEL;
 const PANE_ID = "bilingual-pdf-preferences";
 const jobs = new Map();
 let active = false;
@@ -56,6 +56,8 @@ function startup({ rootURI }) {
   MENU_LABEL = t("全文翻译 PDF");
   COMPARE_LABEL = t("左右对照（可拖动）");
   SPREAD_LABEL = t("另存为左右并排 PDF");
+  DUAL_LABEL = t("另存为双语全文 PDF");
+  COLUMN_DUAL_LABEL = t("另存为单栏双语 PDF");
   EXPORT_LABEL = t("按设置另存 PDF（无需翻译）");
   if (Zotero.BilingualPDFSettings || Zotero.BilingualPDFOCR || Zotero.BilingualPDFEditorial) {
     throw new Error(t("双语全文翻译已在运行。请只启用一个安装包，然后重启 Zotero。"));
@@ -68,8 +70,14 @@ function startup({ rootURI }) {
   }
   loadPackaged("platform.js");
   loadPackaged("fonts.js");
+  loadPackaged("science.js");
+  loadPackaged("math-document.js");
   loadPackaged("inline-math.js");
+  loadPackaged("scientific-spans.js");
   loadPackaged("text.js");
+  loadPackaged("paragraphs.js");
+  loadPackaged("line-breaker.js");
+  loadPackaged("verification.js");
   loadPackaged("reading.js");
   loadPackaged("typesetter.js");
   loadPackaged("layout.js");
@@ -77,11 +85,13 @@ function startup({ rootURI }) {
   loadPackaged("flow.js");
   loadPackaged("scheduler.js");
   loadPackaged("recognition.js");
+  loadPackaged("scan-evidence.js");
   loadPackaged("document-ai.js");
   loadPackaged("ai-service.js");
   loadPackaged("ocr.js");
   FulltextOCR.init(rootURI);
   Zotero.BilingualPDFOCR = FulltextOCR.ui;
+  loadPackaged("vision.js");
   loadPackaged("providers.js");
   Zotero.BilingualPDFSettings = Object.assign(FulltextProviders.ui, {
     locale: FulltextLocale, usage: FulltextUsage.ui
@@ -93,6 +103,7 @@ function startup({ rootURI }) {
   Zotero.BilingualPDFEditorial = FulltextEditorial.ui;
   loadPackaged("translation.js");
   loadPackaged("comparison.js");
+  loadPackaged("reference-view.js");
   loadPackaged("reader-links.js");
   loadPackaged("destinations.js");
   loadPackaged("links.js");
@@ -124,7 +135,17 @@ function startup({ rootURI }) {
         const items = context.items || [];
         const owner = menuWindow(_event, context);
         if (items.length === 1) return translateSelection(items[0], "translate", null, null, owner);
-        if (!setupNeeded()) return translateBatch(items, owner);
+        return translateBatch(items, owner);
+      }
+    }, {
+      menuType: "menuitem",
+      onShowing(_event, context) {
+        const items = context.items || [];
+        context.menuElem.setAttribute("label", pairedLabel(items[0]));
+        context.setVisible(items.length === 1 && FulltextComparison.isSpread(items[0]));
+      },
+      onCommand(event, context) {
+        return translateSelection(context.items?.[0], "dual", null, null, menuWindow(event, context));
       }
     }, ...[
       [COMPARE_LABEL, (item, win) => toggleComparison(item, null, win)],
@@ -151,13 +172,21 @@ function startup({ rootURI }) {
     label: t("双语全文翻译"),
     image: "chrome://zotero/skin/item-type/16/light/attachment-pdf.svg",
     src: "preferences.xhtml",
-    scripts: ["fonts.js", "text.js", "preferences.js"]
+    scripts: ["fonts.js", "science.js", "math-document.js", "scientific-spans.js", "vision.js", "text.js", "preferences.js"]
   });
+}
+
+function pairedLabel(item) {
+  return FulltextComparison.format(item) === "ColumnSpread" ? COLUMN_DUAL_LABEL : DUAL_LABEL;
 }
 
 function readerMenu({ reader, append }) {
   if (reader.type === "pdf") {
     const item = Zotero.Items.get(reader.itemID);
+    if (FulltextComparison.isSpread(item)) {
+      append({ label: pairedLabel(item), onCommand: () => translateSelection(item, "dual", reader) });
+      return;
+    }
     if (!FulltextOutput.isResult(item)) append({
       label: translationLabel(),
       onCommand: () => translateSelection(item, "translate", reader)
@@ -174,7 +203,7 @@ function readerMenu({ reader, append }) {
 }
 
 function watchLinks(reader) {
-  FulltextReaderLinks.watch(reader).catch(error => {
+  FulltextReaderLinks.watch(reader, loadPDFLib).catch(error => {
     if (active && !reader?._isTabClosed) Zotero.debug("双语 PDF 引文检查：" + error);
   });
 }
@@ -240,17 +269,20 @@ async function resolvePDF(item) {
 async function translateBatch(items, owner = Zotero.getMainWindow()) {
   // Keep the original order and numbering even when other jobs open tabs.
   items = Array.from(items);
-  const seen = new Set(), failed = [];
-  let completed = 0, next = 0;
+  const seen = new Set(), failed = [], scans = [];
+  const selection=FulltextProviders.selection();
+  let completed = 0, next = 0, needsSetup = false;
   async function worker() {
-    while (active && !owner?.closed && next < items.length) {
+    while (active && !needsSetup && !owner?.closed && next < items.length) {
       const index = next++;
       try {
         const pdf = await resolvePDF(items[index]);
         if (!active || !pdf || seen.has(pdf.id) || jobs.has(pdf.id)) continue;
         seen.add(pdf.id);
-        const result = await translateSelection(pdf, "translate", null, { index: index + 1, total: items.length }, owner);
-        if (result?.saved?.length && !result.failed?.length) completed++;
+        const result = await translateSelection(pdf, "translate", null, { index: index + 1, total: items.length, selection }, owner);
+        if(result?.skipped==="setup")needsSetup=true;
+        else if(result?.skipped==="image-only")scans.push(index+1);
+        else if (result?.saved?.length && !result.failed?.length) completed++;
         else failed.push(index + 1);
       } catch (error) {
         if (!active) return;
@@ -261,14 +293,23 @@ async function translateBatch(items, owner = Zotero.getMainWindow()) {
   }
   const count = Math.min(items.length, FulltextScheduler.documentLimit());
   await Promise.all(Array.from({length:count}, worker));
-  if (active && failed.length) {
+  if(active && needsSetup)setupNeeded();
+  if (active && (failed.length || scans.length)) {
     failed.sort((a,b) => a-b);
     const summary = new Zotero.ProgressWindow();
     summary.changeHeadline(FulltextLocale.en ? "Batch finished · " + completed + " completed" :
       "批量翻译结束，已完成 " + completed + " 篇");
-    const line = new summary.ItemProgress("attachmentPDF", FulltextLocale.en ?
-      "Incomplete items by selection order · " + failed.join(", ") : "未全部完成的条目序号为 " + failed.join("、"));
-    line.setError();
+    if(scans.length){
+      scans.sort((a,b)=>a-b);
+      const note = new summary.ItemProgress("attachmentPDF", FulltextLocale.en ?
+        "Skipped image-only PDFs · " + scans.join(", ") : "已跳过图片型 PDF，条目序号为 " + scans.join("、"));
+      note.setProgress(100);
+    }
+    if(failed.length){
+      const line = new summary.ItemProgress("attachmentPDF", FulltextLocale.en ?
+        "Incomplete items by selection order · " + failed.join(", ") : "未全部完成的条目序号为 " + failed.join("、"));
+      line.setError();
+    }
     summary.show();
     summary.startCloseTimer(30000);
   }
@@ -303,7 +344,6 @@ async function translateSelection(item, mode = "translate", reader, batch, owner
       t("这份 PDF 已在队列中。要取消这份任务吗？"))) FulltextScheduler.cancel(current);
     return;
   }
-  if (!batch && mode === "translate" && setupNeeded()) return;
   const progress = new Zotero.ProgressWindow();
   const label = t(mode === "translate" ? "双语 PDF 全文翻译" : "另存 PDF");
   progress.changeHeadline(batch ? label + (en ? " · " : " · 第 ") + batch.index + " / " + batch.total + (en ? "" : " 篇") : label);
@@ -326,12 +366,16 @@ async function translateSelection(item, mode = "translate", reader, batch, owner
   jobs.set(pdf.id, job);
   try {
     progress.show();
-    const config = FulltextOutput.settings(mode === "spread");
-    if (mode === "translate") {
-      config.provider = await FulltextProviders.connect(pdf.id, undefined, job.meter);
-      job.check();
-      if (FulltextScholarly.target(config.provider.options.langto)) config.proof = await FulltextProviders.proofSettings(job.meter);
+    let only = null;
+    if (mode === "spread") only = FulltextComparison.format(pdf) === "ColumnDual" ? "ColumnSpread" : "Spread";
+    if (mode === "dual") only = "Dual";
+    let config;
+    try { config=FulltextOutput.settings(only); }
+    catch(error) {
+      if (mode!=="translate") throw error;
+      config={outputError:error};
     }
+    if (mode === "translate") config.selection=batch?.selection || FulltextProviders.selection();
     await FulltextScheduler.ready(Zotero.Libraries.get(pdf.libraryID),()=>job.check());
     await FulltextScheduler.enter(job);
     job.check();
@@ -339,6 +383,26 @@ async function translateSelection(item, mode = "translate", reader, batch, owner
     let result;
     if (mode === "translate") {
       result = await FulltextPDF.create(pdf, job, config);
+      if(result?.skipped==="setup"){
+        if(active){
+          line.setText(t("请在「设置 → 双语全文翻译 → 内置翻译服务」选择服务并保存。"));
+          progress.startCloseTimer(16000);
+          if(!batch)setupNeeded();
+        }
+        return result;
+      }
+      if(result?.skipped==="image-only"){
+        if(active){
+          line.setProgress(100);
+          line.setText(t(FulltextScanEvidence.message));
+          progress.startCloseTimer(16000);
+        }
+        return result;
+      }
+    } else if (mode === "dual") {
+      // A spread has no alternating labels. It can be restored directly
+      // from the selected attachment, even when no paired copy remains.
+      result = await FulltextOutput.convert(pdf, job, config);
     } else {
       if (reader?.itemID !== pdf.id || reader?._isTabClosed) reader = await openComparisonReader(pdf, owner);
       if (reader.itemID !== pdf.id) throw new Error("阅读器附件已更改。");
@@ -373,7 +437,7 @@ async function translateSelection(item, mode = "translate", reader, batch, owner
         progress.startCloseTimer(result.failed.length || unopened.length ? 22000 : 7500);
       }
     }
-    return mode === "spread" ? result.attachment : result;
+    return mode === "spread" || mode === "dual" ? result.attachment : result;
   } catch (error) {
     if (active) {
       if (!job.cancelled) Zotero.logError(error);
@@ -397,6 +461,7 @@ function reportResult(result, meter) {
     parts.push((en ? "Requests " + meter.requests : "请求 " + meter.requests + " 次") +
       "  ↑ " + fmt(meter.sent) + "  ↓ " + fmt(meter.received));
   }
+  if(q.vision) parts.push(FulltextVision.summary(q.vision,en));
   if (result.imagePages) parts.push(en ? "Scanned pages " + result.imagePages : "其中 " + result.imagePages + " 页无文字层");
   if (result.supplements) parts.push(en ? "Additional translation at the end" : "补充译文在文末");
   if (result.splitPages === 0) parts.push(en ? "No safe column split. Full pages kept" : "未找到可安全拆分的双栏页，已保留整页");

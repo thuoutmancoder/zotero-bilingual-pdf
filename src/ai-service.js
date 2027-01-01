@@ -1,4 +1,4 @@
-/* global FulltextPlatform, FulltextAI, FulltextOCR, FulltextScheduler, Zotero, ChromeUtils, Ci, Cc, IOUtils */
+/* global FulltextPlatform, FulltextAI, FulltextOCR, FulltextRecognition, FulltextScheduler, Zotero, ChromeUtils, Ci, Cc, IOUtils */
 "use strict";
 
 var FulltextAIService = (() => {
@@ -123,8 +123,8 @@ var FulltextAIService = (() => {
       for (const entry of pool.values()) entry.worker.close();
       pool.clear();
     }
-    function run(image,check,parse,hints) {
-      return FulltextScheduler.inference(check, async slot => {
+    async function run(image,check,parse,hints) {
+      const attempt = () => FulltextScheduler.inference(check, async slot => {
         if (released || stopped) throw Error("已停止识别。");
         let entry = pool.get(slot);
         if (probe || entry?.path !== path) {
@@ -142,8 +142,58 @@ var FulltextAIService = (() => {
           throw error;
         }
       });
+      try { return await attempt(); }
+      catch (error) {
+        // A suspended host can expire a local read before the worker has
+        // resumed. The failed pipe is gone. Requeue this frame once on a
+        // healthy slot, without retrying bad kits, probes or remote calls.
+        if (probe || released || stopped || error?.code!=="DEADLINE_EXCEEDED") throw error;
+        check();
+        return attempt();
+      }
     }
     return {run,close};
+  }
+
+  // Print only the suspect line for geometry. Extra OCR passes read
+  // a few isolated digits, and only when the line itself was incomplete.
+  async function scanScripts(layout,job,local,check){
+    const R=FulltextRecognition,raw=layout.structure.rows;
+    if(!raw.some(l=>R.raisedCandidate(l)||R.indexPair(l)))return;
+    const rows=R.scanRows(raw.map((l,i)=>({...l,slot:i})),layout.regions,layout.width,layout.height);
+    let budget=6,extra=12;
+    for(const row of rows){
+      const token=R.raisedCandidate(row),pair=R.indexPair(row);
+      if(!token && !pair)continue;
+      if(!budget--)break;
+      try{
+        check();
+        const {frame,pixels}=await FulltextOCR.raster(layout,row.rect,576,job);
+        const rgba=new Uint8Array(pixels);
+        if(pair)raw[row.slot].lowered=R.loweredInk(pair,frame,rgba);
+        if(!token)continue;
+        const group=R.raisedGroups(token,frame,rgba);
+        if(!group)continue;
+        const {raw:text,part}=token;
+        const probe={raw:text,part,widths:group.widths,shape:group.shape,
+          hit:R.raisedReading(text,group,text)};
+        raw[row.slot].raised=probe;
+        if(probe.hit || !extra)continue;
+        const {x,y,scale:s}=frame;
+        const rect=[Math.max(0,x+(group.x-1)/s),Math.max(0,y+(group.top-1)/s),
+          Math.min(layout.width,x+(group.r+2)/s),Math.min(layout.height,y+(group.bottom+1)/s)];
+        for(const [dpi,pad]of [[576,1],[936,1],[720,1],[480,.3],[1152,1]]){
+          if(!extra || probe.conflict)break;
+          extra--;check();
+          const image=await FulltextOCR.raster(layout,rect,dpi,job,true,pad);
+          check();
+          const reading=await local.run(image,check,true,[]);
+          if(R.confirmRaised(probe,reading.structure,dpi))break;
+        }
+      }catch{
+        check(); // optional scan evidence, cancellation is still final
+      }
+    }
   }
 
   function open(job) {
@@ -198,6 +248,47 @@ var FulltextAIService = (() => {
         if (result.structure?.warnings?.includes("formula")) (stats.formulaWarnings??=[]).push(number);
         if (result.structure?.warnings?.includes("ocr")) (stats.ocrWarnings??=[]).push(number);
         if(parse) FulltextAI.attachStructure(layout,result.structure,stats);
+        if(parse && layout.structure?.rows?.length && FulltextRecognition.inspect(layout,job.ocr)?.scan){
+          for(const plan of FulltextAI.scanLabels(layout)){
+            try{
+              const trials=plan.trials || plan.crops?.map(rect=>[360,rect]) ||
+                (plan.title ? [300,360,320]:plan.thin ? [300,320]:[300,360,240]).map(dpi=>[dpi,plan.rect]);
+              if(plan.extra)trials.push(plan.extra);
+              for(const [dpi,crop] of trials){
+                check();
+                let rect=crop;
+                if(dpi===320 && plan.thin){
+                  const [x,y,r,b]=plan.row.rect,h=b-y;
+                  rect=[Math.max(0,x-.55*h),Math.max(0,y-.28*h),rect[2],Math.min(layout.height,b+.28*h)];
+                }
+                const image=await FulltextOCR.raster(layout,rect,dpi,job,true);
+                check();
+                const result=await local.run(image,check,true,[]);
+                if(FulltextAI.confirmLabel(plan,result.structure))break;
+              }
+            }catch{
+              check(); // the full-page reading is still available
+            }
+          }
+          await scanScripts(layout,job,local,check);
+          for(const plan of FulltextAI.scanGaps(layout)){
+            try{
+              check();
+              const dpi=Math.min(360,Math.max(240,job.ocr.dpi || 300));
+              let filled=false;
+              for(const resolution of [dpi,dpi>270 ? 240:300]){
+                const strip=await FulltextOCR.raster(layout,plan.rect,resolution,job,true);
+                check();
+                const read=await local.run(strip,check,true,[]);
+                if(FulltextAI.fillGap(layout,plan,read.structure)){filled=true;break;}
+              }
+              if(filled)continue;
+            }catch{
+              check(); // a cancelled recognition must still stop immediately
+            }
+            if(job.ocr.review?.at(-1)!==number)job.ocr.review?.push(number);
+          }
+        }
       } catch {
         check();
         local.close();

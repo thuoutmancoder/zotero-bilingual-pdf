@@ -1,0 +1,236 @@
+{
+ "version": 1,
+ "purpose": "Synthetic calibration, not extracted article text. Braces mark a single protected expression.",
+ "cases": [
+  [
+   "gas law",
+   "The gas follows {PV=nRT} under these conditions."
+  ],
+  [
+   "compact sum",
+   "The squared norm is {x²+y²} near zero."
+  ],
+  [
+   "permeability",
+   "Compare {μ′} and {μ″} in the spectra."
+  ],
+  [
+   "paired index",
+   "The peak {x<sub>i</sub><sup>max</sup>} is stable."
+  ],
+  [
+   "different signs",
+   "The count was {8.3<sub>−0.2</sub><sup>+0.4</sup>} for the sample."
+  ],
+  [
+   "positive first",
+   "The count was {4.2<sup>+1</sup><sub>−2</sub> × 10<sup>6</sup> m<sup>−2</sup>} for the sample."
+  ],
+  [
+   "isotope-free ratio",
+   "With {c<sub>i</sub> = w<sub>i</sub>ρ<sub>Fe</sub>/M<sub>i</sub>} in iron."
+  ],
+  [
+   "degree",
+   "The sample was heated to 800 °C."
+  ],
+  [
+   "thermodynamic product",
+   "The factor {N<sub>S</sub>β<sup>*</sup>Z} remains unchanged."
+  ],
+  [
+   "density",
+   "The density={m/V} remains constant."
+  ],
+  [
+   "unit notation",
+   "The rate was {1.6 × 10<sup>8</sup> s<sup>−1</sup>} during heating."
+  ],
+  [
+   "punctuation",
+   "At {π/2} the curve is smooth."
+  ],
+  [
+   "ordinary terms",
+   "There was no change in the shape of the particles."
+  ],
+  [
+   "identifier in prose",
+   "The map is arranged by country and first author."
+  ],
+  [
+   "not a fraction",
+   "Check the sample / holder contact during setup."
+  ],
+  [
+   "decimal versions",
+   "The author used version 4.2.1 in the analysis."
+  ],
+  [
+   "technical prose",
+   "The response and the distribution are nonlinear."
+  ],
+  [
+   "English heading",
+   "Results and discussion"
+  ],
+  [
+   "Unicode prose",
+   "方向与前一段相同，试样经退火后表面光滑。"
+  ],
+  [
+   "context",
+   "The alloy was heated and then quenched."
+  ],
+  [
+   "citation",
+   "As reported in [12], some grains are larger."
+  ],
+  [
+   "hyphen",
+   "A high-quality fit was obtained at room temperature."
+  ],
+  [
+   "unlabelled numbers",
+   "The sample count was 12 in both groups."
+  ],
+  [
+   "formula words",
+   "The value is defined as mass divided by volume."
+  ]
+ ],
+ "scripts": [
+  [
+   "small lower index",
+   {
+    "c": "2",
+    "ratio": 0.8,
+    "offset": 0.058,
+    "attached": true,
+    "dx": 0.012,
+    "heightRatio": 0.76
+   },
+   "sub"
+  ],
+  [
+   "small upper index",
+   {
+    "c": "3",
+    "ratio": 0.8,
+    "offset": -0.061,
+    "attached": true,
+    "dx": 0.015,
+    "heightRatio": 0.77
+   },
+   "sup"
+  ],
+  [
+   "ion charge",
+   {
+    "c": "+",
+    "ratio": 0.69,
+    "offset": -0.34,
+    "attached": true,
+    "dx": 0.13,
+    "heightRatio": 0.75
+   },
+   "sup"
+  ],
+  [
+   "baseline",
+   {
+    "c": "2",
+    "ratio": 0.8,
+    "offset": 0.019,
+    "attached": true,
+    "dx": 0.04,
+    "heightRatio": 0.7
+   },
+   ""
+  ],
+  [
+   "unrelated label",
+   {
+    "c": "4",
+    "ratio": 0.73,
+    "offset": -0.25,
+    "attached": true,
+    "dx": 0.35,
+    "heightRatio": 0.66
+   },
+   ""
+  ],
+  [
+   "full height",
+   {
+    "c": "1",
+    "ratio": 0.92,
+    "offset": 0.052,
+    "attached": true,
+    "dx": 0.01,
+    "heightRatio": 0.97
+   },
+   ""
+  ],
+  [
+   "encoded",
+   {
+    "c": "³",
+    "ratio": 0.54,
+    "offset": -0.39
+   },
+   ""
+  ],
+  [
+   "punctuation",
+   {
+    "c": ".",
+    "ratio": 0.5,
+    "offset": 0.08,
+    "attached": true,
+    "dx": 0.01,
+    "heightRatio": 0.51
+   },
+   ""
+  ],
+  [
+   "small baseline",
+   {
+    "c": "k",
+    "ratio": 0.66,
+    "offset": 0.21
+   },
+   "sub"
+  ],
+  [
+   "ambiguous vertical movement",
+   {
+    "c": "x",
+    "ratio": 0.66,
+    "offset": 0.12,
+    "hint": "sup"
+   },
+   ""
+  ],
+  [
+   "edge-height",
+   {
+    "c": "x",
+    "ratio": 0.9,
+    "offset": 0.2,
+    "edgeHeight": 0.6
+   },
+   "sub"
+  ],
+  [
+   "ordinary small caps",
+   {
+    "c": "X",
+    "ratio": 0.9,
+    "offset": 0.1,
+    "edgeHeight": 0.92
+   },
+   ""
+  ]
+ ]
+}

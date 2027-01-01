@@ -1,4 +1,4 @@
-/* global FulltextText */
+/* global FulltextText, FulltextLineBreaker */
 "use strict";
 
 // Decide what may be erased before asking the PDF renderer to change
@@ -17,10 +17,11 @@ var FulltextComposition = (() => {
     style = typesetter.place(block, mark);
     if (!style) return null;
     let best = { text: mark, style };
-    let low = 1, high = FulltextText.length(text) - 1;
+    const ends=FulltextLineBreaker.previewEnds(text,block.leadStyle);
+    let low = 0, high = ends.length - 1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      const candidate = FulltextText.slice(text, 0, mid).trimEnd() + "…" + mark;
+      const candidate = FulltextText.slice(text, 0, ends[mid]).trimEnd() + "…" + mark;
       const trial = typesetter.place(block, candidate);
       if (trial) {
         best = { text: candidate, style: trial };
@@ -35,7 +36,7 @@ var FulltextComposition = (() => {
   // side only. Do not move the original erasure area or its link anchors.
   function clearDisplay(block, bands) {
     if (!bands?.length || !block.box || !block.rect || !(block.size > 0) || block.rotation) return block;
-    const [l, t, r, b] = block.box, gap = Math.min(1.4, .14 * block.size);
+    const [l, t, r, b] = block.printBox || block.box, gap = Math.min(1.4, .14 * block.size);
     let top = t, bottom = b;
     for (const { fullRect: ink } of bands) {
       if (!ink || ink[2] <= l || ink[0] >= r) continue;
@@ -44,7 +45,65 @@ var FulltextComposition = (() => {
     }
     if (top === t && bottom === b || bottom - top < block.size * 1.03 ||
         b - bottom + top - t > block.size * .38) return block;
-    return { ...block, box: [l, top, r, bottom] };
+    const box=[l,top,r,bottom];
+    return block.printBox ? {...block,printBox:box} : {...block,box};
+  }
+
+  // Only a single, fully enclosed display in the same column can
+  // mediate punctuation between adjacent paragraphs.
+  function separatingDisplay(layout,i) {
+    const a=layout.blocks[i-1],b=layout.blocks[i];
+    if(!a?.rect || !b?.rect || !a.box || !b.box || a.rotation || b.rotation)return;
+    const em=a.size,gap=b.rect[1]-a.rect[3];
+    if(!(em>0 && gap>em*.7 && gap<em*6 && Math.abs(b.size/em-1)<.12 &&
+         Math.abs(b.rect[0]-a.rect[0])<em*1.6))return;
+    const relevant=layout.displayBands?.filter(({eqRect:r})=>r && r[1]>=a.rect[3]-.2*em && r[3]<=b.rect[1]+.2*em &&
+      r[0]>=a.rect[0]-em && r[2]<=a.rect[2]+em);
+    if(relevant?.length===1)return relevant[0];
+  }
+
+  // English may surround a numbered display with commas. When both
+  // marks survive in Chinese, the lower one would open a line. Keep
+  // the comma before the display and any adjacent reference intact.
+  function duplicateDisplayComma(layout,results,i) {
+    const a=results[i-1],b=results[i];
+    return typeof a==="string" && typeof b==="string" && /^\s*[,，]\s*\p{Script=Han}/u.test(b) &&
+      /\p{Script=Han}/u.test(a) && /[,，]\s*(?:<sup>[\d,， –-]+<\/sup>)?\s*$/u.test(a) &&
+      /\b(?:equation|relation|expression|formula)\s*,\s*(?:<sup>[\d, –-]+<\/sup>)?\s*$/iu.test(layout.blocks[i-1]?.text) &&
+      /^\s*,\s+[a-z]/u.test(layout.blocks[i]?.text) && !!separatingDisplay(layout,i)?.number;
+  }
+
+  // A displayed parenthetical reaction can separate an English
+  // subject from a final passive verb. Chinese puts the verb before
+  // the subject. If its full stop is stranded below the display, move
+  // just that mark to the preceding sentence, only if both rows fit.
+  function displayStops(layout,results,typesetter) {
+    const bands=layout.displayBands;
+    if(!bands?.length)return results;
+    let output=results;
+    for(let i=1;i<layout.blocks.length;i++){
+      if(duplicateDisplayComma(layout,output,i)){
+        const down=output[i].replace(/^\s*[,，]\s*/u,"");
+        if(typesetter.place(clearDisplay(layout.blocks[i],bands),down)){
+          if(output===results)output=results.slice();
+          output[i]=down;
+        }
+        continue;
+      }
+      if(typeof results[i]!=="string" || !/^\s*。\s*\p{Script=Han}/u.test(results[i]))continue;
+      const a=layout.blocks[i-1],b=layout.blocks[i],before=output[i-1];
+      if(typeof before!=="string" || !/\p{Script=Han}/u.test(before) || /[。！？:：,，；.]\s*$/.test(before) ||
+         /[.?!:]\s*$/.test(a.text) || !/^(?:was|were|is|are|has been|have been)\s+[a-z]/.test(b.text))continue;
+      const band=separatingDisplay(layout,i);
+      if(!band || band.number || !/^\(.+\)$/.test(band.physicalLatex||""))continue;
+      const up=before.trimEnd()+"。",down=results[i].replace(/^\s*。\s*/u,"");
+      if(typesetter.place(clearDisplay(a,bands),up) && typesetter.place(clearDisplay(b,bands),down)){
+        if(output===results)output=results.slice();
+        output[i-1]=up;
+        output[i]=down;
+      }
+    }
+    return output;
   }
 
   function plan(layout, results, typesetter) {
@@ -54,10 +113,15 @@ var FulltextComposition = (() => {
     if (!Array.isArray(results) || results.length !== count + rest.length) {
       throw new Error("译文数量与版面区域不符。");
     }
+    results=displayStops(layout,results,typesetter);
+    const hasTranslatedKeywordPeer = layout.blocks.some((b, idx) =>
+      results[idx] !== b.text && typeof results[idx] === "string" && FulltextText.plain(results[idx]).trim() &&
+      (b.keywordRow || /^Keywords?\b/i.test(FulltextText.plain(b.text || "").trim())));
     let retained = 0;
     for (const [i, block] of layout.blocks.entries()) {
       const text = results[i];
-      if (text === block.text) continue;
+      const peerKeyword = text === block.text && !!(block.keywordRow && hasTranslatedKeywordPeer);
+      if (text === block.text && !peerKeyword) continue;
       if (typeof text !== "string") throw new Error("译文数据不完整。");
       if (!FulltextText.plain(text).trim()) {
         // Only a validated, distributed paragraph can own an empty
@@ -67,7 +131,7 @@ var FulltextComposition = (() => {
         } else retained++;
         continue;
       }
-      translations.push(text);
+      if (!peerKeyword) translations.push(text);
       const safe = clearDisplay(block, layout.displayBands);
       const style = safe !== block && typesetter.place(safe, text);
       const placed = style ? { text, style } : fitBlock(block, text, typesetter, notes);
@@ -94,16 +158,19 @@ var FulltextComposition = (() => {
     if (globalThis.FulltextLocale?.en) {
       return [
         [numeric,"Check decimal values"], [references,"Check citation numbers and counts"],
+        [pages("layoutReview"),"Check the layout and measurements"],
         [fragments,"A short segment failed. Original text kept"], [displays,"Check the completeness of equations"],
         [retained,"Some translated text did not fit. Original retained"]
       ].filter(([numbers])=>numbers.length).map(([numbers,hint]) =>
         hint + " (pp. " + numbers.join(", ") + "). ").join("");
     }
-    return (numeric.length ? "请核对原文第 " + numeric.join("、") + " 页的小数值。" : "") +
+    const layout=pages("layoutReview");
+    return (layout.length ? "请核对原文第 "+layout.join("、")+" 页的排版和数值。" : "") +
+      (numeric.length ? "请核对原文第 " + numeric.join("、") + " 页的小数值。" : "") +
       (references.length ? "请核对第 " + references.join("、") + " 页的引文编号和出现次数。" : "") +
       (fragments.length ? "第 " + fragments.join("、") + " 页有短片段返回异常，已保留原文。" : "") +
       (displays.length ? "第 " + displays.join("、") + " 页有未能确认完整识别的公式，请核对原稿。" : "") +
       (retained.length ? "原文第 " + retained.join("、") + " 页有未能放入译文的区域，已保留原文。" : "");
   }
-  return { plan, summary, _test: { clearDisplay } };
+  return { plan, summary, duplicateDisplayComma, _test: { clearDisplay } };
 })();

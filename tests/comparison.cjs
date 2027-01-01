@@ -5,7 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const PDFLib = require("../src/vendor/pdf-lib.min.js");
 
-const scripts = ["comparison", "fulltext", "spread"].map(name =>
+const scripts = ["paragraphs","line-breaker","vision","comparison", "fulltext", "spread"].map(name =>
   readFileSync(path.join(__dirname, "../src", name + ".js"), "utf8"));
 const { FulltextComparison, FulltextSpread, FulltextPDF } = vm.runInThisContext(
   "(PDFLib => {" + scripts.join("\n") + "\nreturn { FulltextComparison, FulltextSpread, FulltextPDF }; })"
@@ -82,4 +82,21 @@ test("parallel PDF exports rotated and cropped pages with transformed ink and wo
   assert.deepEqual(Array.from(named.asArray().slice(2, 4), value => value.asNumber()), [359, 240]);
   const labels = saved.catalog.lookup(n("PageLabels"), PDFDict).lookup(n("Nums"), PDFArray);
   assert.equal(labels.lookup(1, PDFDict).lookup(n("P"), PDFHexString).decodeText(), "iv");
+
+  await FulltextSpread.restore(saved);
+  const restored = await PDFDocument.load(await saved.save());
+  const original = restored.getPage(0), translation = restored.getPage(1);
+  assert.equal(original.getRotation().angle, 90);
+  assert.deepEqual(original.getCropBox(), {x:10,y:20,width:180,height:260});
+  assert.equal(original.node.lookup(n("UserUnit")).asNumber(), 1.25);
+  assert.deepEqual(translation.getSize(), {width:180,height:260});
+  const marks = original.node.lookup(n("Annots"),PDFArray);
+  assert.deepEqual(values(marks.lookup(0).lookup(n("Rect"))),[30,40,100,70]);
+  assert.deepEqual(values(marks.lookup(0).lookup(n("InkList")).lookup(0)),[30,40,100,70]);
+  const target = marks.lookup(1).lookup(n("Dest"));
+  assert.equal(target.get(0),translation.ref);
+  assert.deepEqual(target.asArray().slice(2,4).map(v => v.asNumber()),[20,240]);
+  const namedTarget = restored.catalog.lookup(n("Names")).lookup(n("Dests")).lookup(n("Names")).lookup(1);
+  assert.equal(namedTarget.get(0),translation.ref);
+  assert.deepEqual(namedTarget.asArray().slice(2,4).map(v => v.asNumber()),[20,240]);
 });

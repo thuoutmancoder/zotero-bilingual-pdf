@@ -61,16 +61,27 @@ var FulltextNative = (() => {
         const font=dict.lookup(name("BaseFont"))?.decodeText?.();
         if(!font)continue;
         if(!hasSubsetTag(font)){
-          // A cover sheet may be a single Form with fully embedded
-          // CID fonts. Only allow exact, unique, non-aliased names in
-          // the Form, and only in the retained identifier path.
+          if(variants && baseFont.test(font)){
+            if(!variants.has(font))variants.set(font,new Map());
+            variants.get(font).set(String(ref),ref);
+          }
+          // A cover sheet can use fully embedded CID fonts. Footers can
+          // instead use the unmodified Latin standard fonts. Both must be
+          // unique inside a Form and are restricted to retained identifiers.
           if(identityForms){
             const has=identityForms.has(font);
-            const accept=depth>0 && ref instanceof PDFLib.PDFRef &&
+            const unique=depth>0 && ref instanceof PDFLib.PDFRef &&
+              (!has || String(identityForms.get(font)?.ref)===String(ref));
+            if(unique && /^(?:Helvetica|Courier)(?:-(?:Bold|Oblique|BoldOblique))?$|^Times-(?:Roman|Bold|Italic|BoldItalic)$/.test(font) &&
+                String(dict.get(name("Subtype")))==="/Type1" && String(dict.get(name("Encoding")))==="/WinAnsiEncoding" &&
+                !["Widths","FontDescriptor","ToUnicode","FirstChar","LastChar"].some(k=>dict.has(name(k)))){
+              identityForms.set(font,{ref,wide:false,standard:true});
+              continue;
+            }
+            const accept=unique &&
               String(dict.get(name("Subtype")))==="/Type0" &&
               String(dict.get(name("Encoding")))==="/Identity-H" &&
-              dict.get(name("ToUnicode")) instanceof PDFLib.PDFRef &&
-              (!has || String(identityForms.get(font)?.ref)===String(ref));
+              dict.get(name("ToUnicode")) instanceof PDFLib.PDFRef;
             const children=accept && dict.lookup(name("DescendantFonts"));
             const child=children?.size?.()===1 && children.lookup(0);
             const desc=child && child.lookup(name("FontDescriptor"));
@@ -143,6 +154,202 @@ var FulltextNative = (() => {
     return slots;
   }
   const fmt=n=>Number(n.toFixed(5)).toString();
+  // A whole reference page can be copied without rendering it. Repair
+  // search in a *private* copy of the affected Type 1 resources as well.
+  // Only flatten small, explicit, single-byte UCS-2 maps. Never discard a
+  // range, inherited mapping or multi-codepoint substitution we cannot read.
+  function simpleUnicode(stream) {
+    if(!stream || stream.dict?.has(PDFLib.PDFName.of("UseCMap")) ||
+        !(stream.getContentsSize()<=65536))return;
+    const bytes=PDFLib.decodePDFRawStream(stream).getBytes(32769);
+    if(!bytes.length || bytes.length>32768)return;
+    const s=String.fromCharCode(...bytes).replace(/%[^\r\n]*/g,"");
+    if(/usecmap|begincid|beginnotdef/i.test(s))return;
+    const pieces=s.split(/\b(?:begincodespacerange|endcodespacerange|endcmap)\b/);
+    if(pieces.length!==4 || !/^\s*<[0-9a-f]{2}>\s*<[0-9a-f]{2}>\s*$/i.test(pieces[1]))return;
+    const map=new Map();
+    const tokens=pieces[2].replace(/[<>]/g," $& ").trim().split(/\s+/);
+    let i=0;
+    function field(size) {
+      if(tokens[i++]!=="<")return NaN;
+      const h=tokens[i++];
+      if(h?.length!==size || !/^[0-9a-f]+$/i.test(h) || tokens[i++]!==">")return NaN;
+      return parseInt(h,16);
+    }
+    while(i<tokens.length){
+      const count=Number(tokens[i++]),kind=tokens[i++];
+      if(!Number.isInteger(count) || count<1 || count>256 ||
+          (kind!=="beginbfchar" && kind!=="beginbfrange"))return;
+      for(let j=0;j<count;j++){
+        const a=field(2),b=kind==="beginbfchar"?a:field(2),u=field(4);
+        if(!(a<=b && u>=0 && u+b-a<=65535) || u<=0xdfff && u+b-a>=0xd800)return;
+        for(let slot=a;slot<=b;slot++){
+          if(map.has(slot))return;
+          map.set(slot,String.fromCharCode(u+slot-a));
+        }
+      }
+      if(tokens[i++]!=="end"+kind.slice(5))return;
+    }
+    if(map.size)return map;
+  }
+  function legacyCopyMap(font) {
+    const key=PDFLib.PDFName.of;
+    if(String(font.get(key("Subtype")))!=="/Type1")return;
+    const family=stripSubset(font.lookup(key("BaseFont"))?.decodeText?.());
+    const symbol=/^AdvP(?:i[12]|SMP\d+|S?[\da-f]{5,6})$/i.test(family);
+    if(!symbol && !/^(?:AdvTimes(?:-[ib])?|AdvTTR|AdvT377|AdvPSSym|AdvOT[\da-f]{8}(?:\.[BI]+)?\+e[01])$/i.test(family))return;
+    // Require an embedded program and consistent physical metrics.
+    const descriptor=font.lookup(key("FontDescriptor"));
+    if(!descriptor || !["FontFile","FontFile3"].some(k=>descriptor.get(key(k)) instanceof PDFLib.PDFRef))return;
+    const first=font.lookup(key("FirstChar"))?.asNumber(),last=font.lookup(key("LastChar"))?.asNumber();
+    const widths=font.lookup(key("Widths"));
+    if(!(first>=0 && last>=first && last<=255 && Number.isInteger(first) && Number.isInteger(last) &&
+        widths instanceof PDFLib.PDFArray && widths.size()===last-first+1))return;
+    const width=i=>i>=first && i<=last ? widths.lookup(i-first).asNumber()/1000 : 0;
+    const enc=font.lookup(key("Encoding")),unicode=font.lookup(key("ToUnicode"));
+    if((symbol || family==="AdvPSSym") && !unicode && String(enc)==="/WinAnsiEncoding"){
+      const map=new Map();
+      let changed=false;
+      for(let i=Math.max(first,32);i<=last;i++){
+        if(!(width(i)>0))continue;
+        // The high WinAnsi positions 127-159 are not Latin-1. A partial
+        // replacement would lose the other symbols on a reference page.
+        if(i>=127 && i<160)return;
+        const c=String.fromCharCode(i);
+        const value=PDFLayout.legacyGlyph({fontName:family,c}).c;
+        if(value!==c)changed=true;
+        map.set(i,value);
+      }
+      if(changed)return map;
+      return;
+    }
+    const slots=PDFLayout.encodingOf(font)?.entries;
+    if(!slots?.size || slots.size>256)return;
+    if(family.startsWith("AdvTimes")){
+      // Some CFF subsets name glyphs C65, C66, ... . A numerical name
+      // alone says nothing. Check the encoding and characteristic advances
+      // for ff, ffi and fi before accepting the standard text slots.
+      if(unicode || enc.has(key("BaseEncoding")) || slots.size!==1 || slots.get(128)!=="/C128" ||
+          ![128,129,174].every(i=>PDFLayout.legacyBodySlot(family,i,width(i))))return;
+      const map=new Map();
+      for(let i=first;i<=last;i++){
+        const advance=width(i);
+        if(!(advance>0))continue;
+        if(i>=32 && i<=126)map.set(i,String.fromCharCode(i));
+        else {
+          const c=PDFLayout.legacyBodySlot(family,i,advance);
+          if(c)map.set(i,c);
+          else if(i===208 && advance===1)map.set(i,"—");
+        }
+      }
+      return map;
+    }
+    // A missing operator can be the only undisclosed slot in an
+    // otherwise valid map. A Differences index is not a character code
+    // shared between publications. Decode the glyph name of this font.
+    const known=PDFLayout.subsetUnicode(font,true);
+    if(!unicode){
+      if(known?.size===slots.size && !enc.has(key("BaseEncoding")) &&
+          [...known.keys()].every(i=>width(i)>0))return known;
+      return;
+    }
+    const map=simpleUnicode(unicode);
+    if(!map)return;
+    let changed=false;
+    for(const [i,name]of slots){
+      if(!(width(i)>0))continue;
+      if(!map.has(i) && known?.has(i)){
+        const recovered=known.get(i);
+        if(family==="AdvTTR" && !((name==="/C252" && recovered==="ü") ||
+           (name==="/C23" && recovered==="©" && Math.abs(width(i)-.802)<.006)))continue;
+        map.set(i,recovered);
+        changed=true;
+      }else if(symbol){
+        // Some legacy symbol CMaps explicitly repeat their Latin slot.
+        // Require agreement of glyph name, byte and prior mapping before
+        // consulting the same face-specific table used during reading.
+        const c=map.get(i);
+        const named=({"/braceleft":"{","/asciitilde":"~","/exclamdown":"¡"})[name]
+          || (/^\/[A-Za-z]$/.test(name) && name[1]);
+        if(!c || c!==named || c.charCodeAt(0)!==i)continue;
+        const value=PDFLayout.legacyGlyph({fontName:family,c}).c;
+        if(value!==c){map.set(i,value);changed=true;}
+      }else if(family.startsWith("AdvOT")){
+        const from=map.get(i);
+        if(!from || !/^[\ue000-\uf8ff]$/.test(from) ||
+            name.toLowerCase()!=="/uni"+from.charCodeAt(0).toString(16))continue;
+        const value=PDFLayout.legacyGlyph({fontName:family,c:from}).c;
+        if(value!==from){map.set(i,value);changed=true;}
+      }
+    }
+    if(changed)return map;
+  }
+  const legacyFaces=new WeakMap();
+  function legacyRef(doc,face,used) {
+    const source=doc.context.lookup(face.ref);
+    if(!(source instanceof PDFLib.PDFDict))return;
+    if(!legacyFaces.has(source)){
+      const map=legacyCopyMap(source);
+      legacyFaces.set(source,map?{map}:null);
+    }
+    const entry=legacyFaces.get(source);
+    if(!entry || used && [...used].some(i=>!entry.map.has(i)))return;
+    if(!entry.ref){
+      const slots=new Map(Array.from(entry.map,([slot,c])=>[slot.toString(16).padStart(2,"0"),c]));
+      entry.ref=mappedFace(doc,face,slots);
+    }
+    return entry.ref;
+  }
+  function referenceResources(source) {
+    const key=PDFLib.PDFName.of,doc=source.doc,original=source.node.Resources();
+    // Scanned and re-imposed papers can wrap an entire reference page
+    // in several Form XObjects. Copy only paths to repaired resources,
+    // sharing the original compressed bytes. Bound malformed graphs and
+    // never mutate objects also referenced by the source page.
+    const memo=new Map();
+    let remaining=192;
+    function visit(res,depth) {
+      if(!(res instanceof PDFLib.PDFDict) || depth>6)return res;
+      let changed;
+      for(const type of ["Font","XObject"]){
+        const group=res.lookup(key(type));
+        if(!(group instanceof PDFLib.PDFDict))continue;
+        let copy;
+        for(const [k,ref]of group.entries()){
+          let next;
+          if(type==="Font")next=legacyRef(doc,{ref,wide:false});
+          else {
+            const form=doc.context.lookup(ref);
+            if(!(form instanceof PDFLib.PDFRawStream) ||
+               String(form.dict.get(key("Subtype")))!=="/Form")continue;
+            if(!memo.has(form)){
+              if(remaining--<=0)break;
+              memo.set(form,null);
+              const base=form.dict.lookup(key("Resources"));
+              const child=visit(base,depth+1);
+              if(base!==child){
+                const dict=form.dict.clone(doc.context);
+                dict.set(key("Resources"),child);
+                memo.set(form,doc.context.register(PDFLib.PDFRawStream.of(dict,form.getContents())));
+              }
+            }
+            next=memo.get(form);
+          }
+          if(!next)continue;
+          copy??=group.clone(doc.context);
+          copy.set(k,next);
+        }
+        if(copy){
+          changed??=res.clone(doc.context);
+          changed.set(key(type),copy);
+        }
+      }
+      return changed || res;
+    }
+    try { return visit(original,0); }
+    catch { return original; }
+  }
+
   // A recovered PDF text layer needs its own ToUnicode mapping. Mutating
   // a shared font would also change copying from the original or a second
   // document. Only assign a clone to a verified set of single-byte glyphs.
@@ -157,7 +364,8 @@ var FulltextNative = (() => {
         unicodeFonts.set(src,map?{map}:null);
       }
       const entry=unicodeFonts.get(src);
-      if(!entry || [...used].some(code=>!entry.map.has(code)))return face.ref;
+      if(!entry)return legacyRef(doc,face,used) || face.ref;
+      if([...used].some(code=>!entry.map.has(code)))return face.ref;
       if(entry.ref)return entry.ref;
       const hex=(v,n)=>"<"+v.toString(16).padStart(n,"0")+">";
       const cmap=["/CIDInit /ProcSet findresource begin","12 dict begin","begincmap",
@@ -323,6 +531,48 @@ var FulltextNative = (() => {
     return first && {ref:first.ref,wide:false};
   }
 
+  // Some publishers use two dictionaries for the same unembedded
+  // standard Type 1 face. An untouched byte then refers to exactly the
+  // same built-in glyph. Collect the union of *all* differences first,
+  // including form resources, and decline any non-standard candidate.
+  const baseFont=/^(?:(?:Helvetica|Courier)(?:-(?:Bold|Oblique|BoldOblique))?|Times-(?:Roman|Italic|Bold|BoldItalic)|Symbol)$/;
+  function baseSlots(doc,variants,family) {
+    if(!baseFont.test(family) || !variants || variants.size<2 || variants.size>12)return;
+    const {PDFRef,PDFName,PDFDict,PDFArray,PDFNumber}=PDFLib,name=PDFName.of;
+    let face;
+    const excluded=new Set();
+    try{
+      for(const ref of variants.values()){
+        if(!(ref instanceof PDFRef))return;
+        const f=doc.context.lookup(ref);
+        if(!(f instanceof PDFDict) || String(f.get(name("Subtype")))!=="/Type1" ||
+           f.lookup(name("BaseFont"))?.decodeText?.()!==family ||
+           ["FontDescriptor","Widths","FirstChar","LastChar","ToUnicode","FontMatrix","CharProcs"].some(k=>f.has(name(k))))return;
+        face??={ref,wide:false,standard:true};
+        if(!f.has(name("Encoding")))continue;
+        const enc=f.lookup(name("Encoding"));
+        if(!(enc instanceof PDFDict) || enc.has(name("BaseEncoding")))return;
+        const diff=enc.lookup(name("Differences"));
+        if(!(diff instanceof PDFArray) || diff.size()>512)return;
+        let code=-1;
+        for(const item of diff.asArray()){
+          if(item instanceof PDFNumber){
+            code=item.asNumber();
+            if(!Number.isInteger(code) || code<0 || code>255)return;
+          }else{
+            if(!(item instanceof PDFName) || code<0 || code>255)return;
+            excluded.add(code++);
+          }
+        }
+      }
+    }catch{return;}
+    return code=>Number.isInteger(code) && code>=32 && code<=255 && !excluded.has(code)?face:undefined;
+  }
+  function commonBase(doc,variants,cache,family,code){
+    if(!baseFont.test(family))return;
+    if(!cache.has(family))cache.set(family,baseSlots(doc,variants.get(family),family));
+    return cache.get(family)?.(code);
+  }
   function prepareDisplays(doc,source,layout) {
     const entries=new Map();
     const bands=(layout.displayBands||[]).filter(b=>b.impression);
@@ -333,7 +583,7 @@ var FulltextNative = (() => {
     let direct, nested;
     const variants=new Map();
     try {direct=faceMap(source); nested=formFaces(source,variants);}catch{return entries;}
-    const checked=new Set();
+    const checked=new Set(),standards=new Map();
     for(const band of bands) {
       const {impression}=band;
       const records=[],fonts=new Map(),bars=new Map();
@@ -346,7 +596,7 @@ var FulltextNative = (() => {
         }
         const face=hasSubsetTag(g.face)?
           (nested.get(g.face) || nested.has(g.face) && sharedSlot(doc,variants.get(g.face),g)):
-          resolveFace(direct,g.face);
+          resolveFace(direct,g.face) || commonBase(doc,variants,standards,g.face,g.code);
         if(!(face?.ref instanceof PDFLib.PDFRef) || g.code>(face.wide?65535:255)){failed=true;break;}
         let ch=g.copy;
         if(g.ext && ch==="|") {
@@ -374,16 +624,21 @@ var FulltextNative = (() => {
           if(!extra)continue;
         }
       }catch{continue;}
-      const entry={rules:impression.rules,art,latex:band.physicalLatex||band.latex||""};
+      // A watermark between the expression and its number belongs to the
+      // page. Add the proven reading once in PDF invisible text mode. Do
+      // not redraw either the glyphs or the fraction rules in this case.
+      const selectionOnly=!!impression.selectionOnly;
+      if(selectionOnly && (!band.physicalLatex || art.length))continue;
+      const entry={rules:impression.rules,art,latex:band.physicalLatex||band.latex||"",selectionOnly};
       entry.paint=page=>{
         if(entry.keepSource)return;
         for(const font of fonts.values())font.name=page.node.newFontDictionary("Equation",font.ref);
         const stream=["q",inv+" cm",entry.latex?"/Formula << /Alt <feff"+hexText(entry.latex)+"> >> BDC":"/Formula BMC"];
-        if(entry.vectorRules) {
+        if(!selectionOnly && entry.vectorRules) {
           stream.push("0 g");
           for(const {x,y,r,w} of entry.rules)stream.push([x,y-w/2,r-x,w].map(fmt).join(" ")+" re f");
         }
-        stream.push("BT 0 Tr 0 Tc 0 Tw 100 Tz 0 Ts");
+        stream.push((selectionOnly?"BT 3":"BT 0")+" Tr 0 Tc 0 Tw 100 Tz 0 Ts");
         const ordered=records.slice();
         if(extra) {
           const font={name:page.node.newFontDictionary("EquationOutlines",extra)};
@@ -422,7 +677,7 @@ var FulltextNative = (() => {
     for(const band of layout.displayBands||[]){
       for(const [rect,lines] of [[band.fragmented?band.eqRect:band.nativeRect||band.eqRect,band.lines],[band.numberRect,band.numberLines]]){
         if(!rect || !lines?.length || lines.some(l=>!layout.displayLines?.has(l) ||
-             l.ocr || l.rotation || l.tableCell || l.identifier || !l.glyphBoxes?.length))continue;
+             l.ocr || l.rotation || l.tableCell || (l.identifier && !l.inlineKept) || !l.glyphBoxes?.length))continue;
         let bounds=rect, members=lines.slice();
         // A denominator or the upper half of a fraction may have been
         // assigned to the adjacent band. Replay overlapping displays as
@@ -497,6 +752,59 @@ var FulltextNative = (() => {
     }
     return ink>glyphs.length && [x,y,w,h];
   }
+  // A spacing accent may be painted before or after a letter. Match it
+  // to the nearest overprinted letter, not to the previous text slot.
+  // All matrices and codes stay intact, including those in a second
+  // font. Order just the two absolute paint commands for copy/paste.
+  function accentedRun(line,records,text,mapped=false) {
+    if(!(line.size>0))return;
+    const marks={"\u0060":"\u0300","´":"\u0301","ˆ":"\u0302","˜":"\u0303","˘":"\u0306",
+      "˙":"\u0307","¨":"\u0308","˚":"\u030a","˝":"\u030b","ˇ":"\u030c","¸":"\u0327","˛":"\u0328"};
+    const matched=new Map(),hidden=new Set(),skip=new Set();
+    for(const [i,g] of records.entries()){
+      const accent=stripSubset(g.family || "")==="AdvP4C4E59";
+      const lost=accent && g.txt==="\x13";
+      const tilde=accent && g.txt==="~";
+      const value=lost ? "\u0301" : accent && g.txt==="€" ? "\u0308" : tilde ? "\u0303" : marks[g.txt];
+      if(!value)continue;
+      // Metal type replaces i with a dotless stem under the acute. The
+      // stem is narrower and its accent can start further to the left.
+      const stem=b=>lost && b.txt==="ı" && g.x<=b.x && b.x-g.x<.14*line.size;
+      const candidates=[records[i-1],records[i+1]].filter(b=>b && /^\p{L}$/u.test(b.txt) &&
+        (!tilde || /^[nN]$/.test(b.txt)) && (stem(b) || Math.abs(g.x-b.x)<line.size*(accent?.081:.18) &&
+        (b.txt+value).normalize("NFC").length===1));
+      if(candidates.length!==1 || matched.has(candidates[0]))return;
+      const base=candidates[0];
+      if(lost){
+        // The control byte is absent from some reader extractions.
+        // Confirm the underlying vowel at the same source coordinate.
+        if(!/^[aeiouAEIOUı]$/.test(base.txt) || !line.glyphBoxes?.some(([c,x])=>
+          c===base.txt && Math.abs(x-base.x)<.22))return;
+        hidden.add(base);
+      }
+      skip.add(g);
+      matched.set(base,{...g,as:value});
+    }
+    if(!matched.size)return;
+    const arranged=[],proof=[];
+    for(const g of records){
+      if(skip.has(g))continue;
+      if(arranged.length && g.x<arranged.at(-1).x-line.size*.45)return;
+      arranged.push(hidden.has(g) && g.txt==="ı" ? {...g,as:"i"} : g);
+      proof.push(mapped ? g.as || g.txt : g.txt);
+      if(matched.has(g)){
+        arranged.push(matched.get(g));
+        if(!hidden.has(g))proof.push(matched.get(g).as);
+      }
+    }
+    // Extraction can put a combining mark on the wrong letter. Require
+    // identical base text, and identical inventories of all visible marks.
+    const key=s=>{
+      const u=plain(s.replace(/[\u0060ˆˇ˙˜]/gu,c=>marks[c])).normalize("NFKD").replace(/\s/gu,"");
+      return u.replace(/\p{M}/gu,"")+"\0"+(u.match(/\p{M}/gu)||[]).sort().join("");
+    };
+    if(key(proof.join(""))===key(text))return arranged;
+  }
   // The page text and the display operator stream are independent.
   // Only reconcile different character codes when every glyph has the
   // same origin and the layout reader decoded a supported symbol there.
@@ -506,7 +814,11 @@ var FulltextNative = (() => {
     const text=plain(line.text),glyphs=records.slice().sort((a,b)=>a.x-b.x);
     const source=records.map(g=>g.txt).join("");
     const painted=glyphs.map(g=>g.txt).join("");
-    if(/[\p{M}ˇˆ˙¨´˚]/u.test(source)){
+    if(/[\x13€\u0060ˆ˜~ˇ˙¸˛˘˝¨´˚]/u.test(source)){
+      const paired=accentedRun(line,records,text);
+      if(paired)return paired;
+    }
+    if(/[\p{M}ˇˆ˙¨´˚¸˛˘˝]/u.test(source)){
       // A combining accent is often printed to the left of the base's
       // origin or the following comma. Do not reorder these operators.
       const parts=s=>{
@@ -515,8 +827,12 @@ var FulltextNative = (() => {
       };
       const [a,marks]=parts(source),[b,expected]=parts(text);
       if(a===b && marks===expected && records.every((g,i)=>!i || g.x>=records[i-1].x-line.size*.85)){
-        if(!/[¨´˚]/u.test(source) || !/\p{M}/u.test(line.text.normalize("NFD")))return records;
-        const accents={"¨":"\u0308","´":"\u0301","˚":"\u030a"};
+        // A spacing cedilla may be drawn over the preceding letter after
+        // that letter has advanced. Keep the original glyph coordinates
+        // and font. Only its extracted Unicode is a combining character.
+        if(!/[¨´˚¸˛˘˝]/u.test(source) || !/\p{M}/u.test(line.text.normalize("NFD")))return records;
+        const accents={"¨":"\u0308","´":"\u0301","˚":"\u030a","¸":"\u0327",
+          "˛":"\u0328","˘":"\u0306","˝":"\u030b"};
         return records.map((g,i)=>i && Object.hasOwn(accents,g.txt) && /^\p{L}$/u.test(records[i-1].txt) ?
           {...g,as:accents[g.txt]} : g);
       }
@@ -547,13 +863,22 @@ var FulltextNative = (() => {
         return c===g.txt || !c ? g : {...g,as:c};
       });
       if(plain(corrected.map(g=>g.as||g.txt).join(""))===text)return corrected;
+      // A single row may contain both a separately painted ring (Å)
+      // and a legacy minus slot. Check their combined reading only
+      // when every printed origin also agrees with the reader.
+      if(line.tableCell && /[˚´¨ˇ]/u.test(source) && corrected.some(g=>g.as && g.as!==g.txt) &&
+         line.glyphBoxes?.length===corrected.length && corrected.every((g,i)=>
+           Math.abs(g.x-line.glyphBoxes[i][1])<Math.min(.72,line.size*.10))){
+        const paired=accentedRun(line,corrected,text,true);
+        if(paired)return paired;
+      }
       // The reader can drop a control-coded asterisk between two
       // affiliation marks. It must be printed in the exact named slot
       // and the rest of the independently read byline must match.
       if(line.identifier && /<sup>[^<]*,<\/sup>\s*,/.test(line.text) &&
          line.glyphBoxes?.length+1===corrected.length){
         const k=corrected.findIndex(g=>g.hint==="*" && stripSubset(g.family)==="AdvMacms" &&
-          /^[\x01-\x1f]$/.test(g.txt));
+          (/^[\x01-\x1f]$/.test(g.txt) || g.txt==="*" && g.as==="*" && /^(?:0[1-9a-f]|1[\da-f])$/i.test(g.code)));
         if(k>0 && corrected[k-1].txt==="," && corrected[k+1]?.txt===","){
           const others=corrected.filter((_,i)=>i!==k);
           if(others.every((g,i)=>Math.abs(g.x-line.glyphBoxes[i][1])<.6) &&
@@ -574,12 +899,40 @@ var FulltextNative = (() => {
       });
     }
     const slots=line.glyphBoxes?.filter(g=>g[0]?.trim());
-    if(!slots || slots.length!==glyphs.length || plain(slots.map(s=>s[0]).join(""))!==text)return;
+    if(!slots || slots.length!==glyphs.length)return;
+    if(line.tableCell && slots.every(s=>Number.isFinite(s[1]) && Number.isFinite(s[2]) && Number.isFinite(s[4])) &&
+       glyphs.every(g=>Number.isFinite(g.baseline))){
+      const compactText=text.replace(/\s+/gu,"");
+      const slotText=plain(slots.map(s=>s[0]).join("")).replace(/\s+/gu,"");
+      const recText=plain(records.map(g=>g.as||g.txt).join("")).replace(/\s+/gu,"");
+      if(slotText===compactText || recText===compactText){
+        const taken=new Set(),ordered=[];
+        const tol=Math.min(.72,Math.max(.45,line.size*.10));
+        for(const [c,sx,sy0,,sy1] of slots){
+          const hits=glyphs.filter(g=>!taken.has(g) && plain(g.as||g.txt)===plain(c) &&
+            Math.abs(g.x-sx)<=tol && g.baseline>=sy0-.35 && g.baseline<=sy1+.35);
+          if(hits.length!==1){ordered.length=0;break;}
+          taken.add(hits[0]);
+          ordered.push(hits[0]);
+        }
+        if(ordered.length===slots.length)return recText===compactText ? records : ordered;
+      }
+    }
+    if(plain(slots.map(s=>s[0]).join(""))!==text)return;
     const corrections=[];
     for(let i=0;i<slots.length;i++) {
       const [c,x]=slots[i],g=glyphs[i];
       if(!Number.isFinite(x) || Math.abs(x-g.x)>Math.min(.72,line.size*.10))return;
       if(plain(g.txt)===plain(c))continue;
+      // Some table fonts draw the degree sign in a circle or control
+      // slot. Keep its original ink. Require both the observed encoding
+      // and a temperature unit in the independently decoded cell.
+      if(line.tableCell && c==="°" && /^[CFK]$/.test(slots[i+1]?.[0]) &&
+          ((g.txt==="◦" && /^CMSY\d+$/.test(stripSubset(g.family)) && parseInt(g.code,16)===2) ||
+           (g.txt==="\x0e" && stripSubset(g.family)==="AdvMT_SY" && parseInt(g.code,16)===14))){
+        corrections.push([i,c]);
+        continue;
+      }
       // Never convert a word, digit or private-use slot by geometric
       // proximity alone. Limit corrections to known symbol encodings.
       const legacy=/(?:^|\+)(?:AdvP(?:4C4E|SSym|SMP)|AdvMacMth|AdvPi|Symbol|STIX)/i.test(g.family);
@@ -627,6 +980,57 @@ var FulltextNative = (() => {
     }
     return [l,t,r,b];
   }
+  // Some symbol fonts omit a glyph from both the decoded string and
+  // the searchable layer. Matching two such strings cannot prove that
+  // erasing the line is safe. Search inside otherwise empty word gaps
+  // for connected ink present only in the full render. Keep the source
+  // appearance and add selection only if the gap contains unexplained ink.
+  function occupiedGap(full,base,w,h,x0,scale,line,edges,y0=0) {
+    if(!line.identifier || !(line.size>0) || !line.glyphBoxes?.length)return false;
+    const em=line.size*scale;
+    const pad=Math.max(1,Math.ceil(.072*em)), minWidth=Math.max(2,.09*em);
+    const gaps=line.glyphBoxes.filter(g=>g[0]?.trim() && g[3]>g[1]).sort((a,b)=>a[1]-b[1]);
+    const different=(i,j)=>{
+      const n=(i+j*w)*4;
+      return Math.abs(full[n]-base[n])>48 || Math.abs(full[n+1]-base[n+1])>48 ||
+        Math.abs(full[n+2]-base[n+2])>48;
+    };
+    let end=edges[0],last;
+    for(const slot of gaps){
+      const [,x,,r]=slot, previous=last;
+      last=slot;
+      const l=Math.max(edges[0],Math.ceil(end+pad));
+      const right=Math.min(edges[2],Math.floor(x*scale-x0-pad));
+      end=Math.max(end,r*scale-x0);
+      if(right-l<minWidth)continue;
+      // The ascender of an italic f can reach into the following word
+      // space. Exempt only the narrow top stroke that connects all the
+      // way back to that glyph. A separate star or accent still blocks.
+      const top = previous?.[0]==="f" ? previous[2]*scale-y0 : -Infinity;
+      const edge = previous?.[3]*scale-x0;
+      let join = top + em*.27 >= edges[1] && previous[3] > previous[1];
+      const joined = i => {
+        for(let j=Math.max(edges[1],Math.floor(top-em*.2));j<Math.min(edges[3],top+em*.27);j++)
+          if(different(i,j))return true;
+        return false;
+      };
+      if(join)for(let i=Math.max(0,Math.floor(edge)-1);i<l && join;i++)join=joined(i);
+      let ink=0,columns=0;
+      for(let i=l;i<right;i++){
+        if(join)join=i<edge+.27*em && joined(i);
+        let count=0;
+        for(let j=edges[1];j<edges[3] && j<h;j++){
+          if(join && j>=top-em*.2 && j<top+em*.27)continue;
+          if(different(i,j))count++;
+        }
+        if(count){columns++;ink+=count;}
+        else columns=ink=0;
+        if(columns>=minWidth && ink>=Math.max(5,em*em*.012))return true;
+      }
+    }
+    return false;
+  }
+
   function retainedBounds(ctx,clean,scale,line) {
     const [l,t,r,b]=line.rect;
     const x=Math.max(0,Math.floor((l-.25)*scale)), y=Math.max(0,Math.floor((t-.16)*scale));
@@ -639,7 +1043,7 @@ var FulltextNative = (() => {
     const a=ctx.getImageData(x0,y0,w,h).data;
     const c=clean.getContext("2d").getImageData(x0,y0,w,h).data;
     const edges=inkEdges(a,c,w,h,[x-x0,y-y0,X-x0,Y-y0],true);
-    if(!edges)return null;
+    if(!edges || occupiedGap(a,c,w,h,x0,scale,line,edges,y0))return null;
     return [x0+edges[0],y0+edges[1],edges[2]-edges[0],edges[3]-edges[1]];
   }
 
@@ -669,8 +1073,368 @@ var FulltextNative = (() => {
     return hasPublication || Math.abs(center-.5)<=.035;
   }
 
-  function plan(source,layout,blocks) {
+  // Some publishers emphasize just the country prefix or a volume
+  // number with a thin outline. A missing glyph would disqualify the
+  // entire line. Only replay an opaque matching stroke when its width
+  // is already in page units. A scaled Form needs its original paint.
+  function retainedStroke(st,ctx,scale,transform,inForm) {
+    if(st.textRenderingMode!==2 || inForm || st.font?.isType3Font ||
+       st.fillAlpha!==1 || st.strokeAlpha!==1 || st.fillColor!==st.strokeColor ||
+       !Number.isFinite(st.lineWidth) || st.lineWidth<=0 || st.lineWidth>.30 ||
+       !(scale>0) || !transform || ctx.getLineDash?.().length)return;
+    const cap=["butt","round","square"].indexOf(ctx.lineCap);
+    const join=["miter","round","bevel"].indexOf(ctx.lineJoin);
+    const limit=ctx.miterLimit;
+    if(cap<0 || join<0 || !Number.isFinite(limit) || limit<1 || limit>1000)return;
+    const m=ctx.getTransform();
+    if([m.a,m.b,m.c,m.d].every((v,i)=>Math.abs(v/scale-transform[i])<1e-5))
+      return {width:st.lineWidth,cap,join,limit};
+  }
+  function setTextPaint(stream,g,mode) {
+    const next=g.selectionOnly?3:g.stroke?2:0;
+    if(next!==mode)stream.push(next+" Tr");
+    if(next===2){
+      const {width,cap,join,limit}=g.stroke;
+      stream.push(fmt(width)+" w",cap+" J",join+" j",fmt(limit)+" M","[] 0 d",g.color+" RG");
+    }
+    return next;
+  }
+  // Some mastheads print a normal font and then trace each letter with
+  // separate paths. A raster outline behind a vector glyph looks hollow.
+  // Match a whole uppercase row, including every counter and its paint.
+  function outlinedCaps(line,glyphs,paths,clean,scale) {
+    const boxes=line.glyphBoxes;
+    if(!paths?.length || !boxes || boxes.length<4 || glyphs.length!==boxes.length ||
+        paths.length<boxes.length || paths.length>4*boxes.length)return;
+    const {width,color,cap,join,limit}=paths[0],em=line.size;
+    if(!(width>.01 && width<em*.096 && cap>=0 && join>=0 && limit>=1 && limit<=1000) || glyphs.some((g,i)=>
+        g.stroke || g.color!==color || g.txt!==boxes[i][0] || Math.abs(g.x-boxes[i][1])>.12*em))return;
+    const matched=new Set();
+    for(const p of paths){
+      if(p.color!==color || p.width!==width || p.cap!==cap || p.join!==join || p.limit!==limit)return;
+      const [l,t,r,b]=p.box;
+      const index=boxes.findIndex(([,x,y,X,Y])=>l>=x-.06*em && r<=X+.06*em && t>=y-.14*em && b<=Y+.04*em);
+      if(index<0)return;
+      if(b-t>.54*em && r-l>(boxes[index][3]-boxes[index][1])*.28)matched.add(index);
+    }
+    if(matched.size!==boxes.length)return;
+    const pad=1+width*scale/2;
+    const x=Math.floor(Math.min(...paths.map(p=>p.box[0]))*scale-pad);
+    const y=Math.floor(Math.min(...paths.map(p=>p.box[1]))*scale-pad);
+    const w=Math.ceil(Math.max(...paths.map(p=>p.box[2]))*scale+pad)-x;
+    const h=Math.ceil(Math.max(...paths.map(p=>p.box[3]))*scale+pad)-y;
+    if(x<0 || y<0 || w<=0 || h<=0 || w*h>120000 || x+w>clean.width || y+h>clean.height)return;
+    const pixels=clean.getContext("2d").getImageData(x,y,w,h).data;
+    // Disallow tinted backgrounds, rules or unrelated artwork. Only the
+    // verified contours may occupy this otherwise white rectangle.
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+      const k=(j*w+i)*4;
+      if(pixels[k]>252 && pixels[k+1]>252 && pixels[k+2]>252 && pixels[k+3]===255)continue;
+      if(!paths.some(({box:[l,t,r,b]})=>i+x>=l*scale-pad && i+x<=r*scale+pad &&
+          j+y>=t*scale-pad && j+y<=b*scale+pad))return;
+    }
+    return {bounds:[x,y,w,h],stroke:{width,cap,join,limit}};
+  }
+  // Keep table rows in the PDF reader's local reading frame. Mixed
+  // pages can also contain horizontal cells at the same local origin.
+  // Only the visible layer and the clipping test use page coordinates.
+  function addRow(bins,row){
+    const [,t,,b]=row.line.rect;
+    for(let i=Math.floor((t-2)/12);i<=Math.floor((b+2)/12);i++){
+      if(!bins.has(i))bins.set(i,[]);
+      bins.get(i).push(row);
+    }
+  }
+  function sideTables(layout,covered){
+    const frames=[];
+    for(const {local,cells} of layout.tableFrames||[]){
+      const rows=[],bins=new Map();
+      for(const {line,box} of cells){
+        if(!line.tableCell || line.ocr || line.shadowOf || !line.glyphBoxes?.length ||
+           !(line.size>0) || !box?.every(Number.isFinite))continue;
+        const [l,t,r,b]=box;
+        if(r<=l || b<=t || covered.some(([x,y,z,w])=>
+            Math.min(z,r)-Math.max(x,l)>.35 && Math.min(w,b)-Math.max(y,t)>.35))continue;
+        const row={line,box,glyphs:[]};
+        addRow(bins,row);
+        rows.push(row);
+      }
+      if(rows.length)frames.push({local,bins,rows});
+    }
+    return frames;
+  }
+  // Two adjacent rows often touch at a ring above A or an ion
+  // subscript. Verify the table as a unit. Every pixel which would
+  // disappear on the text-free canvas must be explained by a matched
+  // glyph. Rules, shading and diagrams remain on both canvases.
+  function sideInkBounds(local,rows,ctx,clean,scale){
+    let l=clean.width,t=clean.height,r=0,b=0,pad=2;
+    for(const {box,line} of rows){
+      l=Math.min(l,box[0]*scale); t=Math.min(t,box[1]*scale);
+      r=Math.max(r,box[2]*scale); b=Math.max(b,box[3]*scale);
+      pad=Math.max(pad,Math.ceil(line.size*scale*.31)+1);
+    }
+    const x=Math.floor(l)-pad,y=Math.floor(t)-pad;
+    const w=Math.ceil(r)+pad-x,h=Math.ceil(b)+pad-y;
+    if(x<0 || y<0 || w<=0 || h<=0 || x+w>clean.width || y+h>clean.height ||
+       w*h>1800000)return;
+    const mask=new Uint8Array(w*h);
+    const [a,b1,c,d,e,f]=local;
+    // Quarter turns are orthogonal. The transpose maps an extracted
+    // local glyph box back to the screen after subtracting the offset.
+    const point=(u,v)=>[(a*(u-e)+b1*(v-f))*scale-x,(c*(u-e)+d*(v-f))*scale-y];
+    let work=0;
+    for(const {line} of rows){
+      const margin=Math.max(1,line.size*scale*.21);
+      for(const [ch,u,v,U,V]of line.glyphBoxes){
+        if(!ch?.trim())continue;
+        const [x1,y1]=point(u,v),[x2,y2]=point(U,V);
+        const i=Math.floor(Math.min(x1,x2)-margin),j=Math.floor(Math.min(y1,y2)-margin);
+        const I=Math.ceil(Math.max(x1,x2)+margin),J=Math.ceil(Math.max(y1,y2)+margin);
+        if(!(i>=0 && j>=0 && I<=w && J<=h) || (work+=(I-i)*(J-j))>6000000)return;
+        for(let m=j;m<J;m++)mask.fill(1,m*w+i,m*w+I);
+      }
+    }
+    const full=ctx.getImageData(x,y,w,h).data;
+    const base=clean.getContext("2d").getImageData(x,y,w,h).data;
+    let ink=0;
+    for(let i=0;i<mask.length;i++){
+      const k=4*i;
+      if(Math.abs(full[k]-base[k])<=3 && Math.abs(full[k+1]-base[k+1])<=3 &&
+         Math.abs(full[k+2]-base[k+2])<=3)continue;
+      if(!mask[i] || i<w || i>=w*(h-1) || !((i+1)%w) || !(i%w))return;
+      ink++;
+    }
+    if(ink>rows.length)return [x,y,w,h];
+  }
+  function keepSideTables(frames,ctx,clean,scale,kept){
+    for(const {local,rows} of frames){
+      const pending=[];
+      let exact=true;
+      for(const {line,glyphs:records} of rows){
+        const glyphs=retainedGlyphs(line,records);
+        if(!glyphs)continue;
+        const slots=line.glyphBoxes.filter(g=>g[0]?.trim());
+        exact &&= slots.length===glyphs.length && glyphs.every((g,i)=>
+          Math.abs(g.x-slots[i][1])<.68 && g.baseline>=slots[i][2]-.35 &&
+          g.baseline<=slots[i][4]+.35 && !g.face.codes && !g.stroke);
+        pending.push(glyphs);
+      }
+      const bounds=exact && pending.length===rows.length && sideInkBounds(local,rows,ctx,clean,scale);
+      if(bounds)ctx.drawImage(clean,...bounds,...bounds);
+      for(const glyphs of pending){
+        if(!bounds)for(const g of glyphs)g.selectionOnly=true;
+        kept.push(glyphs);
+      }
+    }
+  }
+  // Retained headings and labels already have visible ink. Add native
+  // selection only for an exact single-line response, isolated from every
+  // replacement and every other selection layer.
+  function unchangedHeadings(layout,blocks,results,references) {
+    const out=new Set();
+    if(!Array.isArray(results))return out;
+    for(const [i,block] of (layout.blocks||[]).entries()){
+      if(block.text!==results[i] || block.lines?.length!==1 || block.rotation ||
+         block.flowGroup?.parts?.length>1 || layout.scanned)continue;
+      const line=block.lines[0];
+      if(!line?.rect || line.text!==block.text || line.rotation || line.ocr || line.shadowOf ||
+         line.equation || line.tableCell || line.identifier || line.bitmapRects?.length ||
+         references.has(line) || layout.displayLines?.has(line) || !(line.size>0) ||
+         !line.glyphBoxes?.length || line.glyphBoxes.length>36)continue;
+      const title=FulltextText.plain(line.text).trim();
+      const [l,t,r,b]=line.rect;
+      const inside=pattern=>layout.equationRegions?.some(({role,rect})=>pattern.test(role) &&
+        rect && rect[0]*2<l+r && rect[2]*2>l+r && rect[1]*2<t+b && rect[3]*2>t+b);
+      const numbered=block.ai?.role==="paragraph_title" &&
+        /^[1-9]\d{0,2}(?:\.\d{1,2}){1,4}\.?[ \t]+[A-Z][A-Za-z0-9]{1,23}$/u.test(title);
+      const symbols=block.keywordRow && line.text.replace(/<sub>(?:[xyz]|\d{1,2})<\/sub>$/u,"");
+      const keyword=block.keywordRow && (/^[A-Z]\.\s+[A-Z][A-Z0-9-]{1,12}$/u.test(title) ||
+        /^(?:[A-Z][a-z]?){2,12}$/u.test(symbols) && /[a-z]/u.test(symbols) &&
+        symbols.match(/[A-Z][a-z]?/gu).every(FulltextText.isElementSymbol));
+      const label=/^(?:\([a-zA-Z0-9]\)\s*)?[A-Za-z][A-Za-z0-9]{1,11}$/u.test(title) &&
+        inside(/^(?:image|figure|chart|picture)$/);
+      const journal=b<layout.height*.12 && inside(/^header$/) &&
+        (/^[A-Z]{3,12}$/u.test(title) ||
+         /^[A-Z][A-Za-z.,\d \t()[\]:–-]+$/u.test(title) && /\((?:19|20)\d{2}\)/u.test(title) &&
+          /\d+\s*[–-]\s*\d+/u.test(title));
+      if(!(numbered || keyword || label || journal))continue;
+      if(!(l>=0 && t>=0 && l<r && t<b && r<=layout.width && b<=layout.height))continue;
+      const touches=box=>box && box[0]<r+.5 && box[2]>l-.5 && box[1]<b+.5 && box[3]>t-.5;
+      if(blocks.some(z=>touches(z.printBox) || touches(z.box) || touches(z.rect) || touches(z.eraseRect)) ||
+         layout.lines?.some(other=>other!==line && touches(other.rect)) ||
+         layout.displayBands?.some(z=>touches(z.fullRect||z.eqRect)) ||
+         layout.figureLabels?.some(z=>touches(z.rect)))continue;
+      out.add(line);
+    }
+    return out;
+  }
+
+  // An angle glyph can be emitted after the rest of an axis title.
+  // Require its own native one-glyph line inside the measured gap.
+  function axisAngle(line,lines) {
+    const title=/^(\d{1,2})\s+\((?:deg\.?|degrees?|°)\)$/iu.exec(line.text);
+    if(!title || !lines)return line;
+    const boxes=line.glyphBoxes.filter(g=>g[0]?.trim()),n=title[1].length;
+    if(boxes[n]?.[0]!=="(" || boxes.slice(0,n).map(g=>g[0]).join("")!==title[1])return line;
+    const left=boxes[n-1],right=boxes[n];
+    const pieces=lines.filter(l=>l.text==="θ" && l.glyphBoxes?.length===1 &&
+      !l.ocr && !l.identifier && !l.tableCell && !l.shadowOf && !l.rotation && !l.bitmapRects?.length &&
+      Math.abs(l.size-line.size)<.1*line.size && l.glyphBoxes.every(([ch,x,t,r,b])=>
+        ch==="θ" && x>=left[3]-.25 && r>x && r<=right[1]+.25 &&
+        Math.abs(t+b-left[2]-left[4])<line.size*.28));
+    if(pieces.length!==1)return line;
+    boxes.splice(n,0,pieces[0].glyphBoxes[0]);
+    return {...line,text:title[1]+"θ"+line.text.slice(n),glyphBoxes:boxes};
+  }
+
+  // A retained plot stays in the page image. Let the normal native glyph
+  // matcher add selection only, never the HTML fallback or a second image.
+  // Rotated line boxes are in page coordinates but their glyphs are local.
+  function plotSelections(layout,blocks,rows,bins,frames) {
+    const plots=[],neighbors=new Map();
+    if(layout.scanned || !layout.plotText?.length)return plots;
+    const occupied=[...rows.map(r=>r.line.rect),...frames.flatMap(f=>f.rows.map(r=>r.box)),
+      ...(layout.figureLabels||[]).map(l=>l.rect),
+      ...(layout.displayBands||[]).map(v=>v.fullRect||v.eqRect),
+      ...blocks.flatMap(v=>[v.printBox,v.box,v.rect,v.eraseRect,...(v.lines||[]).map(l=>l.rect)]),
+      ...(layout.blocks||[]).map(v=>v.rect)].filter(Boolean);
+    for(const {line,local} of layout.plotText){
+      if(!line?.rect || !line.text || !line.glyphBoxes?.length || !(line.size>0) ||
+         line.ocr || line.identifier || line.tableCell || line.equation || line.shadowOf ||
+         line.bitmapRects?.length || line.glyphBoxes.length>96)continue;
+      const [l,t,r,b]=line.rect;
+      if(!(l>=0 && t>=0 && r>l && b>t && r<=layout.width && b<=layout.height) ||
+         occupied.some(box=>{
+           const [x,y,u,v]=box,h=Math.min(v,b)-Math.max(t,y);
+           if(Math.min(u,r)-Math.max(l,x)<=.25 || h<=.25)return false;
+           // Letter boxes on tightly spaced, aligned legend rows can
+           // share a sliver of leading. Never relax any other exclusion.
+           const prior=neighbors.get(box);
+           return !prior || local || prior.text===line.text || Math.abs(x-l)>.5 ||
+             Math.abs(prior.size-line.size)>.2 || h>Math.min(1,.16*(b-t),.16*(v-y));
+         }))continue;
+      let index=bins,rect=line.rect;
+      if(local){
+        const [a,h,c,d,e,f]=local;
+        if(local.length!==6 || a || d || Math.abs(h)!==1 || c!==-h ||
+           e!==(h>0?layout.height:0) || f!==(h<0?layout.width:0))continue;
+        rect=[Math.min(c*t,c*b)+e,Math.min(h*l,h*r)+f,Math.max(c*t,c*b)+e,Math.max(h*l,h*r)+f];
+        let frame=frames.find(a=>a.local.every((v,i)=>v===local[i]));
+        if(!frame)frames.push(frame={local,bins:new Map(),rows:[]});
+        index=frame.bins;
+      }
+      const row={line:{...(local ? line : axisAngle(line,layout.lines)),rect},plot:true,glyphs:[]};
+      addRow(index,row);
+      occupied.push(line.rect);
+      if(!local)neighbors.set(line.rect,line);
+      plots.push(row);
+    }
+    return plots;
+  }
+
+  // Page resources can name an Identity-H parent while the renderer
+  // reports the subset in its single descendant. This alias is valid
+  // only for a hidden plot label, never a paragraph or a painted glyph.
+  function plotFaces(source,faces) {
+    const out=new Map(),key=PDFLib.PDFName.of;
+    try {
+      const fonts=source.node.Resources()?.lookup(key("Font"));
+      for(const [id,ref] of fonts?.entries()||[]){
+        const font=fonts.lookup(id);
+        if(String(font.get(key("Subtype")))!=="/Type0")continue;
+        const children=font.lookup(key("DescendantFonts"));
+        const child=children?.size?.()===1 && children.lookup(0);
+        const alias=child && child.lookup(key("BaseFont"))?.decodeText?.();
+        if(!hasSubsetTag(alias))continue;
+        const desc=child.lookup(key("FontDescriptor"));
+        const match=ref instanceof PDFLib.PDFRef && !faces.has(alias) &&
+          String(font.get(key("Encoding")))==="/Identity-H" &&
+          font.lookup(key("BaseFont"))?.decodeText?.()===stripSubset(alias)+"-Identity-H" &&
+          font.lookup(key("ToUnicode")) instanceof PDFLib.PDFRawStream &&
+          desc?.lookup(key("FontName"))?.decodeText?.()===alias &&
+          ["FontFile2","FontFile3"].some(k=>desc.lookup(key(k)) instanceof PDFLib.PDFRawStream) &&
+          (!out.has(alias) || out.get(alias)?.ref===ref);
+        out.set(alias,match ? {ref,wide:true,plotAlias:true} : null);
+      }
+    }catch{out.clear();}
+    return out;
+  }
+
+  const axisName=/^([A-Za-z]{3,}(?:[ \t]+[A-Za-z]+)*)[ \t]+(?:\([^()[\]]{1,16}\)|\[[^()[\]]{1,16}\])$/u;
+  // The unit can contain an independently raised character or an
+  // unresolvable font. Isolate its delimiters before considering just
+  // the complete name. Never infer the missing unit or alter the image.
+  function plotPrefix(line,records,slots) {
+    const match=axisName.exec(line.text);
+    if(!match)return;
+    const prefix=plain(match[1]),n=prefix.length;
+    // A raised degree circle can be drawn as a path in an otherwise
+    // empty slot. A bare C or F would misstate a temperature label.
+    const gap=slots.length===records.length && /^Temperature\s+\(\s+[CF]\)$/iu.test(line.text) &&
+      slots[n+1]?.[1]-slots[n]?.[3]>=.25*line.size;
+    if(!gap && Math.abs(slots.length-records.length)!==1)return;
+    const ordered=records.slice().sort((a,b)=>a.x-b.x);
+    const open=ordered[n],close=ordered.at(-1);
+    const aligned=(g,s)=>g && s && g.txt===s[0] && !g.as && !g.face.wide && Math.abs(g.x-s[1])<.45 &&
+      g.baseline>s[2] && g.baseline<=s[4]+.2;
+    if(slots.length<n+3 || !/^[([]$/u.test(open?.txt) || slots.map(s=>s[0]).join("")!==line.text.replace(/\s+/gu,"") ||
+       !aligned(open,slots[n]) || !aligned(close,slots.at(-1)) ||
+       slots[n-1][3]+.5>=open.x || open.x+.9>=close.x ||
+       ordered.slice(n+1,-1).some(g=>g.x<=open.x+.45 || g.x>=close.x-.45))return;
+    return {prefix,glyphs:ordered.slice(0,n),slots:slots.slice(0,n)};
+  }
+
+  // The reader normalizes a few scientific glyphs before assigning
+  // boxes. Match only the corresponding encoded forms from showText.
+  // Keep the ordinary script, geometry and complete-line checks below.
+  function plotSymbols(line,records) {
+    const slots=line.glyphBoxes.filter(g=>g[0]?.trim());
+    if(slots.length>=3 && records.length===2*slots.length){
+      // A complete label may be painted twice. Collapse only two
+      // strictly identical copies of every glyph, never a partial run.
+      const pairs=records.slice().sort((a,b)=>a.x-b.x);
+      const single=pairs.filter((_,i)=>i%2===0);
+      if(single.every((a,i)=>{
+        const b=pairs[2*i+1];
+        return !a.stroke && !b.stroke && a.face.ref===b.face.ref && a.family===b.family &&
+          a.x===b.x && a.baseline===b.baseline && a.tm===b.tm && a.size===b.size &&
+          a.color===b.color && a.code===b.code && a.txt===b.txt && a.as===b.as;
+      }))return {slots,glyphs:single};
+      return;
+    }
+    if(records.length!==slots.length || /^Temperature\s+\(\s+[CF]\)$/iu.test(line.text))
+      return plotPrefix(line,records,slots);
+    const raw=slots.map(g=>g[0]).join("");
+    const label=FulltextText.plain(line.text).replace(/\s+/gu,"");
+    const marks=/^[με](’’|[’”]):/u.exec(raw)?.[1];
+    const prime=marks && label===raw[0]+(marks==="’"?"′":"″")+raw.slice(1+marks.length);
+    if(!prime && raw!==label)return;
+    const glyphs=records.slice().sort((a,b)=>a.x-b.x);
+    let changed=false;
+    for(let i=0;i<glyphs.length;i++){
+      const g=glyphs[i],ch=slots[i][0];
+      if(g.as)continue;
+      const mapped=!g.face.wide || g.face.plotAlias;
+      if(mapped && prime && i>0 && i<=marks.length && g.txt===ch){
+        const mark=marks.length===2?"′":label[1];
+        slots[i]=[mark,...slots[i].slice(1)];
+        glyphs[i]={...g,txt:mark,as:mark};
+      }else if(mapped && g.txt==="µ" && ch==="μ"){
+        glyphs[i]={...g,txt:ch,as:ch};
+      }else if(g.txt==="℃" && ch==="°C"){
+        // Preserve the original single-code font mapping, including the
+        // check for unmapped Identity-H below.
+        glyphs[i]={...g,txt:ch};
+      }else continue;
+      changed=true;
+    }
+    if(changed)return {glyphs,slots};
+  }
+
+  function plan(source,layout,blocks,results) {
     const references=new Set(layout.refLines||[]);
+    const headings=unchangedHeadings(layout,blocks,results,references);
     const covered=blocks.flatMap(b=>b.lines?.length?b.lines.map(l=>l.rect):[b.eraseRect||b.box]).filter(Boolean);
     const rows=[], bins=new Map();
     // A small letter set in reverse can use a second glyph underneath
@@ -685,22 +1449,49 @@ var FulltextNative = (() => {
       if(!line.rect || !line.text || line.rotation)continue;
       const [l,t,r,b]=line.rect;
       const display=!!layout.displayLines?.has(line);
-      if(!(display || line.identifier || line.tableCell || references.has(line) || badges.has(line) || isFolio(line,layout) ||
+      if(line.shadowOf)continue;
+      if(!(display || headings.has(line) || line.identifier || line.tableCell || references.has(line) || badges.has(line) || isFolio(line,layout) ||
         (layout.equationRegions||[]).some(o=>o.role==="table" && l>=o.rect[0]-1 && r<=o.rect[2]+1 && t>=o.rect[1]-1 && b<=o.rect[3]+1)))continue;
       if(covered.some(([x,y,z,w])=>Math.min(z,r)-Math.max(x,l)>1 && Math.min(w,b)-Math.max(y,t)>(b-t)*.35))continue;
-      const row={line,display,glyphs:[]};rows.push(row);
-      for(let i=Math.floor((t-2)/12);i<=Math.floor((b+2)/12);i++){
-        if(!bins.has(i))bins.set(i,[]);
-        bins.get(i).push(row);
-      }
+      const row={line,display,heading:headings.has(line),glyphs:[]};rows.push(row);
+      addRow(bins,row);
     }
     // The HTML fallback for references flattens fractions and indices.
     // Never use it as a second text layer on a display equation.
-    const fallback=rows.filter(r=>!r.display && !badges.has(r.line)).map(r=>r.line);
-    if(!rows.length)return null;
-    let faces;
+    const fallback=rows.filter(r=>!r.display && !r.heading && !badges.has(r.line)).map(r=>r.line);
+    const frames=sideTables(layout,covered);
+    const captureFrames=frames.slice();
+    const plots=plotSelections(layout,blocks,rows,bins,captureFrames);
+    if(!rows.length && !frames.length && !plots.length)return null;
+    let faces,plotAliases;
     try {faces=faceMap(source);} catch {return {fallback};}
     const kept=[];
+    const headers = rows.filter(({line})=>line.identifier && line.rect[3]<layout.height*.22 &&
+      line.glyphBoxes?.length>=4 && /^[A-Z]{4,45}$/.test(plain(line.text)));
+    const outlines=new Map();
+    if(headers.length)capture.outline=(gfx,args,scale)=>{
+      try {
+        const st=gfx.current,ctx=gfx.ctx,rect=args[2];
+        if(gfx.groupLevel || !gfx.contentVisible || !rect || rect.length!==4 ||
+           !(args[1]?.[0]?.length>=12) || st.strokeAlpha!==1 || !/^#[\da-f]{6}$/i.test(st.strokeColor) ||
+           !(st.lineWidth>0 && st.lineWidth<1.6))return;
+        const m=ctx.getTransform();
+        if([m.a,m.b,m.c,m.d].some((v,i)=>Math.abs(v/scale-layout.transform[i])>1e-5) ||
+            m.a<=0 || m.d>=0 || m.b || m.c || ctx.getLineDash?.().length)return;
+        const box=[(m.a*rect[0]+m.e)/scale,(m.d*rect[3]+m.f)/scale,
+          (m.a*rect[2]+m.e)/scale,(m.d*rect[1]+m.f)/scale];
+        for(const {line} of headers){
+          const [l,t,r,b]=line.rect;
+          if(box[0]<l-.5 || box[2]>r+.5 || box[1]<t-line.size*.14 || box[3]>b+.4)continue;
+          if(!outlines.has(line))outlines.set(line,[]);
+          const list=outlines.get(line);
+          if(list.length<=4*line.glyphBoxes.length)list.push({box,width:st.lineWidth,
+            color:st.strokeColor.slice(1).match(/../g).map(x=>fmt(parseInt(x,16)/255)).join(" "),
+            cap:["butt","round","square"].indexOf(ctx.lineCap),
+            join:["miter","round","bevel"].indexOf(ctx.lineJoin),limit:ctx.miterLimit});
+        }
+      }catch{/* Leave unsupported paint in the page background. */}
+    };
     const areas=nativeDisplays(layout,covered);
     const stats={eligible:areas.length,replayed:0};
     let fail=false,nested,bitmap,markers;
@@ -718,10 +1509,10 @@ var FulltextNative = (() => {
       const codes=refs.size===1 && ref instanceof PDFLib.PDFRef && PDFLayout.type3Codes(source);
       return bitmap=codes?.size ? {ref,codes,wide:false} : null;
     }
-    const variants=new Map(),common=new Map(),slotNames=new Map();
+    const variants=new Map(),common=new Map(),slotNames=new Map(),standards=new Map();
     function retainedHint(face,font,code,text) {
       if(face.wide || face.codes || !source.doc || !PDFLayout.subsetUnicode ||
-           !/^(?:Adv(?:Macms|MacMthSyN|P4C4E74|P4C4E46|PSSym|T377|TTR)|MathematicalPi-(?:One|Three)|Universal-(?:GreekwithMathPi|NewswithCommPi))$/.test(stripSubset(font)))return;
+           !/^(?:Adv(?:Macms|MacMthSyN|P4C4E59|P4C4E74|P4C4E46|PSSym|T377|TTR)|MathematicalPi-(?:One|Three)|Universal-(?:GreekwithMathPi|NewswithCommPi))$/.test(stripSubset(font)))return;
       if(!slotNames.has(face.ref)){
         const dict=source.doc.context.lookup(face.ref);
         slotNames.set(face.ref,PDFLayout.subsetUnicode(dict,true));
@@ -732,14 +1523,16 @@ var FulltextNative = (() => {
     // For repeated Type 1 names resolve only encoding-invariant slots.
     // A page may legitimately use two incompatible subsets of a font.
     function alternate(font,code,unicode,advance){
-      if(!hasSubsetTag(font.name) || !source.doc || !Number.isInteger(code))return;
+      if(!source.doc || !Number.isInteger(code) ||
+         !hasSubsetTag(font.name) && !baseFont.test(font.name))return;
       nested??=formFaces(source,variants,identityForms);
       if(!variants.has(font.name))return;
+      if(baseFont.test(font.name))return commonBase(source.doc,variants,standards,font.name,code);
       const key=font.name+"\0"+code+"\0"+unicode+"\0"+advance;
       if(!common.has(key)){
         const refs=variants.get(font.name);
         common.set(key,sharedSlot(source.doc,refs,{code,c:unicode,x:0,r:advance*1000,k:1,em:1000}) ||
-          retainedSlot(source.doc,refs,code,unicode,advance));
+          retainedSlot(source.doc,refs,code,unicode,advance) || identicalSubset(source.doc,refs));
       }
       return common.get(key);
     }
@@ -748,22 +1541,42 @@ var FulltextNative = (() => {
       try {
         const st=gfx.current, f=st.font;
         if(!f || st.textRenderingMode===3)return;
-        const eligible=!gfx.groupLevel && !f.vertical && st.textRenderingMode===0 &&
+        const stroke=st.textRenderingMode===2 &&
+          retainedStroke(st,gfx.ctx,viewport.scale,layout.transform,inForm);
+        // A fill-and-stroke operator still describes a single glyph.
+        // The extra symbols below are eligible for invisible labels only.
+        const labelOnly=plots.length && !stroke && st.textRenderingMode===2 && !f.isType3Font &&
+          (inForm || hasSubsetTag(f.name) && stripSubset(f.name)==="Symbol") &&
+          st.fillAlpha===1 && st.strokeAlpha===1 && st.fillColor===st.strokeColor &&
+          st.lineWidth>0 && st.lineWidth<=(inForm ? .30 : .35) && !gfx.ctx.getLineDash?.().length;
+        const eligible=!gfx.groupLevel && !f.vertical && (st.textRenderingMode===0 || stroke || labelOnly) &&
           st.fontDirection===1 && st.fillAlpha>=.99 && /^#[\da-f]{6}$/i.test(st.fillColor);
         const direct=eligible && (!inForm && f.isType3Font ? bitmapFace() :
           inForm ? (nested??=formFaces(source,variants,identityForms)).get(f.name) : resolveFace(faces,f.name));
         const embedded=eligible && inForm && !direct && identityForms.get(f.name);
         const marker=eligible && !inForm && f.isType3Font && !direct;
-        if(!direct && !areas.length && !embedded && !marker && !(eligible && hasSubsetTag(f.name)))return;
+        if(!direct && !areas.length && !embedded && !marker &&
+           !(eligible && (hasSubsetTag(f.name) || baseFont.test(f.name))))return;
         const {multiply,inverse,point}=math;
         const m=gfx.ctx.getTransform();
         // PDF.js uses null for an identity text matrix before the first
         // explicit Tm. One such operator must not disable the whole page.
-        const view=multiply([1/viewport.scale,0,0,1/viewport.scale,0,0],
+        const screen=multiply([1/viewport.scale,0,0,1/viewport.scale,0,0],
           multiply([m.a,m.b,m.c,m.d,m.e,m.f],st.textMatrix || [1,0,0,1,0,0]));
-        const user=multiply(inverse(layout.transform),view);
+        // Retain the real PDF text matrix for output. Rotate only the
+        // coordinates used to compare a glyph with its table cell.
+        const user=multiply(inverse(layout.transform),screen);
         const [a,b,c,d]=user;
-        if(Math.abs(view[1])+Math.abs(view[2])>.01 || view[0]<=0 || view[3]>=0)return;
+        let view=screen,index=bins;
+        if(Math.abs(screen[1])+Math.abs(screen[2])>.01 || screen[0]<=0 || screen[3]>=0){
+          for(const frame of captureFrames){
+            const local=multiply(frame.local,screen);
+            if(Math.abs(local[1])+Math.abs(local[2])<=.01 && local[0]>0 && local[3]<0){
+              view=local;index=frame.bins;break;
+            }
+          }
+          if(view===screen)return;
+        }
         const h=st.fontSize*(-view[3]),dy=st.y+st.textRise;
         const color=eligible && st.fillColor.slice(1).match(/../g).map(x=>fmt(parseInt(x,16)/255)).join(" ");
         let delta=0;
@@ -780,15 +1593,33 @@ var FulltextNative = (() => {
           // Italic side bearings can place an origin a quarter point
           // outside a narrow formula Form. The whole row still has to
           // match, including the exact font and glyph sequence.
-          const bearing=inForm ? Math.max(.5,.3*viewport.scale) : .5;
-          if(!gfx.groupLevel && clip && (x*viewport.scale<clip[0]-bearing || x*viewport.scale>=clip[2]+.5 ||
-              y*viewport.scale<clip[1]-.5 || y*viewport.scale>=clip[3]+.5))continue;
-          const area=areas.find(({rect:[l,t,r,b]})=>x>=l && x<r && mid>=t && mid<b);
-          const candidates=bins.get(Math.floor(mid/12));
+          const bearing=inForm ? Math.max(.5,Math.min(1.25,.15*h)*viewport.scale) : .5;
+          if(!gfx.groupLevel && clip){
+            const [sx,sy]=view===screen ? [x,y] : point(screen,xx,dy);
+            if(sx*viewport.scale<clip[0]-bearing || sx*viewport.scale>=clip[2]+.5 ||
+               sy*viewport.scale<clip[1]-.5 || sy*viewport.scale>=clip[3]+.5)continue;
+          }
+          const area=view===screen && areas.find(({rect:[l,t,r,b]})=>x>=l && x<r && mid>=t && mid<b);
+          const candidates=index.get(Math.floor(mid/12));
           const contains=({line:{rect:[l,t,r,b]}})=>x>=l-.65 && x<r+.1 && mid>=t-.4 && mid<=b+.4;
-          const row=candidates?.find(r=>!badges.has(r.line) && contains(r)) || candidates?.find(contains);
+          const matchesSlot=r=>r.line.glyphBoxes?.some(([ch,gx0,gy0,gx1,gy1])=>
+            Math.abs(gx0-x)<.68 && y>=gy0-.45 && y<=gy1+.7 &&
+            (!g.unicode?.trim() || ch===g.unicode || PDFLayout.legacyGlyph?.({fontName:f.name,c:g.unicode})?.c===ch));
+          const row=candidates?.find(r=>!badges.has(r.line) && contains(r) && matchesSlot(r)) ||
+            candidates?.find(r=>!badges.has(r.line) && contains(r)) || candidates?.find(contains);
           if(!row && !area)continue;
-          let face=direct || eligible && alternate(f,g.originalCharCode,g.unicode||"",g.width*st.fontMatrix[0]);
+          if(labelOnly && (!row?.plot || !direct || area || !inForm && st.lineWidth>h*.05)){
+            if(area)area.unsafe=true;
+            continue;
+          }
+          if(stroke && (!direct || area || row.display ||
+              !(row.plot || row.line.identifier || references.has(row.line)))){
+            if(area)area.unsafe=true;
+            continue;
+          }
+          let face=direct || eligible && row?.plot && !inForm && hasSubsetTag(f.name) &&
+            (plotAliases??=plotFaces(source,faces)).get(f.name) ||
+            eligible && alternate(f,g.originalCharCode,g.unicode||"",g.width*st.fontMatrix[0]);
           if(!face && !area && row?.line.identifier && !row.display){
             if(embedded)face=embedded;
             else if(marker && /^[0-9,;]$/.test(g.unicode) && g.originalCharCode===g.unicode.charCodeAt(0))
@@ -806,18 +1637,30 @@ var FulltextNative = (() => {
           }
           // Supply only the verified slot's copy text. A cloned ToUnicode
           // map preserves the original subset, glyph and advance in tables.
-          const ligature=!face.codes && !face.wide && PDFLayout.legacyBodySlot?.(
-            f.name,g.originalCharCode,g.width*st.fontMatrix[0]);
+          const ligature=!face.codes && !face.wide && (
+            PDFLayout.legacyBodySlot?.(f.name,g.originalCharCode,g.width*st.fontMatrix[0]) ||
+            (g.originalCharCode===35 || g.originalCharCode===49) &&
+              PDFLayout.publisherMark?.(stripSubset(f.name),g.originalCharCode,g.width*st.fontMatrix[0],g.unicode));
           const txt=face.codes ? face.codes.get(g.originalCharCode) : ligature ||
             (PDFLayout.texMinus(f.name,g.originalCharCode) ? "−" : g.unicode);
           if(face.codes && (!row?.line.tableCell || !txt))continue;
           const record={x,face,txt,family:f.name,size:fmt(st.fontSize),color,
             tm:mat.map(fmt).join(" "),code:g.originalCharCode.toString(16).padStart(face.wide?4:2,"0")};
+          if(stroke)record.stroke=stroke;
           if(face.codes || ligature || face.affiliation)record.as=txt;
-          else if(row)record.hint=retainedHint(face,f.name,g.originalCharCode,txt);
-          if(row?.line.tableCell)record.baseline=y;
+          else if(row){
+            const mark=row.line.legendMarks?.find(m=>m.fontName===f.name && m.code===g.originalCharCode && Math.abs(m.x-x)<.2);
+            record.hint=mark?.c || retainedHint(face,f.name,g.originalCharCode,txt);
+          }
+          if(row?.line.tableCell || row?.heading || row?.plot)record.baseline=y;
           if(area)area.glyphs.push({...record,mid,h,advance:step*view[0]*st.textHScale});
-          if(row && txt?.trim() && (!/[\uFFFD\uE000-\uF8FF]/.test(txt) ||
+          if(row?.line.identifier && record.hint==="*" && stripSubset(f.name)==="AdvMacms"){
+            record.txt=record.as=record.hint;
+            record.advance=step*view[0]*st.textHScale;
+          }
+          if(row?.line.identifier && record.hint==="\u0301" && stripSubset(f.name)==="AdvP4C4E59")
+            record.txt="\x13";
+          if(row && record.txt?.trim() && (!/[\uFFFD\uE000-\uF8FF]/.test(record.txt) ||
               PDFLayout.legacyGlyph && PDFLayout.legacyGlyph({fontName:f.name,c:txt}).c!==txt))row.glyphs.push(record);
         }
       } catch {fail=true;}
@@ -840,20 +1683,75 @@ var FulltextNative = (() => {
         catch{/* Unsupported contours stay in the original render. */}
       }
       const foreign=(layout.lines||[]).filter(l=>l.rect && !done.has(l) && !covered.includes(l.rect));
-      for(const {line,display,glyphs:records} of rows){
+      const select = (line,glyphs) => {
+        // A line has exactly one selection layer, including lines whose
+        // visible pixels must remain in the background.
+        kept.push(glyphs);
+        const index=fallback.indexOf(line);
+        if(index!==-1)fallback.splice(index,1);
+      };
+      for(const {line,display,heading,plot,glyphs:records} of rows.concat(plots)){
         const art=table.get(line);
         if(done.has(line) || line.ocr || line.bitmapRects?.length && !art)continue;
-        let glyphs=retainedGlyphs(line,art?.slots.length ? [...records,...art.slots] : records);
+        const marks=plot && plotSymbols(line,records);
+        const expected=marks?.prefix ? {...line,text:marks.prefix,glyphBoxes:marks.slots} : line;
+        let glyphs=retainedGlyphs(expected,marks?.glyphs || (art?.slots.length ? [...records,...art.slots] : records));
         if(!glyphs)continue;
         if(art?.extra.length)glyphs=glyphs.concat(art.extra).sort((a,b)=>a.x-b.x);
-        if(display){
+        // Classify unknown slots after independent line reconciliation.
+        // A verified fi, fl or ft ligature can now use the original vector
+        // glyph just like the lines before and after it.
+        const keepInk=line.identifier && glyphs.some(g=>
+          (!g.txt || /[\uFFFD\uE000-\uF8FF\x00-\x1f]/.test(g.txt)) && !g.hint && !g.as);
+        if(heading || plot){
+          // Reject even a single missing, shifted or conflicting glyph.
+          // A failed check leaves exactly the original background.
+          const slots=marks?.slots || line.glyphBoxes.filter(g=>g[0]?.trim());
+          if(glyphs.length!==slots.length || glyphs.some((g,i)=>{
+            const [ch,x,t,,b]=slots[i];
+            return g.txt!==ch || g.as && g.as!==ch || !(Math.abs(g.x-x)<.45 &&
+              g.baseline>t && g.baseline<=b+.2);
+          }))continue;
+          // A CID is not a Unicode value. Two passes through the same
+          // unmapped Identity-H font can agree on the same spurious text.
+          const unmapped=g=>g.face.wide && !g.as &&
+            !(source.doc?.context.lookup(g.face.ref)?.lookup?.(PDFLib.PDFName.of("ToUnicode")) instanceof PDFLib.PDFRawStream);
+          if(glyphs.some(unmapped)){
+            // Preserve an independently readable axis name, never half a
+            // unit, expression or heading. All ink stays on the background.
+            const name=plot && axisName.exec(line.text);
+            if(!name)continue;
+            const word=plain(name[1]);
+            glyphs=glyphs.slice(0,word.length);
+            if(glyphs.some(unmapped) || glyphs.map(g=>g.txt).join("")!==word)continue;
+          }
+        }
+        if(heading || plot || display || keepInk || line.preserveInk){
           // Keep the visible ink intact, including non-text bars and
           // adjacent scripts. Use original glyph codes for selection.
           for(const g of glyphs)g.selectionOnly=true;
-          kept.push(glyphs);
+          select(line,glyphs);
           continue;
         }
-        pending.set(line,{bounds:retainedBounds(ctx,clean,scale,line),glyphs});
+        // A Base-14 font may use different outlines on another OS. Keep
+        // the source ink, but use the exact Form positions for selection.
+        let shape=line;
+        if(line.identifier && line.glyphBoxes?.length){
+          // The affiliation star was proved by its original font slot,
+          // the adjacent commas and the rest of the byline above.
+          const extra=glyphs.filter(g=>g.as==="*" && g.hint==="*" && g.advance>0 && g.advance<line.size);
+          const badge=Array.from(badges).find(b=>line.rect[0]>b.rect[0] && line.rect[0]<b.rect[2] &&
+            line.rect[1]>=b.rect[1]-1 && line.rect[3]<=b.rect[3]+1);
+          if(extra.length || badge){
+            const boxes=line.glyphBoxes.slice();
+            for(const g of extra)boxes.push(["*",g.x,line.rect[1],g.x+g.advance,line.rect[3]]);
+            if(badge)boxes.push([badge.text,...badge.rect]);
+            shape={...line,glyphBoxes:boxes};
+          }
+        }
+        const bounds=glyphs.some(g=>g.face.standard) ? null : retainedBounds(ctx,clean,scale,shape);
+        const outlined=bounds && outlines.has(line) && outlinedCaps(line,glyphs,outlines.get(line),clean,scale);
+        pending.set(line,{bounds:outlined?.bounds || bounds,glyphs,stroke:outlined?.stroke});
       }
       // An identifier can be overprinted in white on a coloured glyph,
       // e.g. the supporting information symbol. Clearing only the white
@@ -874,13 +1772,19 @@ var FulltextNative = (() => {
       }
       const order=Array.from(pending);
       if(badges.size)order.sort(([a],[b])=>Number(badges.has(b))-Number(badges.has(a)));
-      for(const [line,{glyphs,bounds}]of order){
-        if(bounds)ctx.drawImage(clean,...bounds,...bounds);
+      for(const [line,{glyphs,bounds,stroke}]of order){
+        if(bounds && stroke){
+          ctx.save();
+          ctx.fillStyle="#ffffff";
+          ctx.fillRect(...bounds);
+          ctx.restore();
+          for(const g of glyphs)g.stroke=stroke;
+        }
+        else if(bounds)ctx.drawImage(clean,...bounds,...bounds);
         else for(const g of glyphs)g.selectionOnly=true;
-        kept.push(glyphs);
-        const index=fallback.indexOf(line);
-        if(index!==-1)fallback.splice(index,1);
+        select(line,glyphs);
       }
+      keepSideTables(frames,ctx,clean,scale,kept);
       if(table.size){
         ctx.save();
         ctx.fillStyle="#ffffff";
@@ -889,19 +1793,27 @@ var FulltextNative = (() => {
         }
         ctx.restore();
       }
+      if(table.standalone?.glyphs.length){
+        ctx.save();
+        ctx.fillStyle="#ffffff";
+        for(const box of table.standalone.clear)ctx.fillRect(...box);
+        ctx.restore();
+        kept.push(table.standalone.glyphs);
+      }
     }
     function write(doc,page){
       if(!kept.length)return;
       const names=new Map(),raw=["q BT 0 Tr 0 Tc 0 Tw 100 Tz 0 Ts"];
       const used=new Map();
       for(const row of kept)for(const g of row){
+        if(g.as)continue;
         if(!used.has(g.face))used.set(g.face,new Set());
         used.get(g.face).add(parseInt(g.code,16));
       }
       const symbols=new Map();
       let lastFont,lastColor,mode=0;
       for(const row of kept)for(const g of row){
-        if(mode!==(g.selectionOnly?3:0))raw.push((mode=g.selectionOnly?3:0)+" Tr");
+        mode=setTextPaint(raw,g,mode);
         let id;
         if(g.as){
           // Keep even context-dependent mappings local to the matching
@@ -952,6 +1864,6 @@ var FulltextNative = (() => {
     stream.push("ET Q");
     page.node.addContentStream(doc.context.register(doc.context.flateStream(stream.join("\n")+"\n")));
   }
-  return {plan,prepareDisplays,writeLabels,_test:{isFolio,retainedGlyphs,retainedSlot,sharedSlot,identicalSubset,faceMap,formFaces,affiliationSlots,resolveFace,hasSubsetTag,cleanName,stripSubset,nativeDisplays,canReplay,inkEdges}};
+  return {plan,referenceResources,prepareDisplays,writeLabels,_test:{simpleUnicode,legacyCopyMap,isFolio,sideInkBounds,retainedGlyphs,retainedSlot,sharedSlot,baseSlots,identicalSubset,faceMap,formFaces,affiliationSlots,resolveFace,hasSubsetTag,cleanName,stripSubset,nativeDisplays,canReplay,inkEdges,occupiedGap,retainedStroke,outlinedCaps,setTextPaint}};
 })();
 

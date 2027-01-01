@@ -82,7 +82,7 @@ var FulltextOCR = (() => {
     return "本地英文 OCR 可用，已识别测试文字 Magnetic materials 2026。";
   }
 
-  async function raster(layout, rect, dpi, job, jpeg=false) {
+  async function raster(layout, rect, dpi, job, jpeg=false, padding=0) {
     const {win,page,width,height}=layout;
     const [l,t,r,b]=rect||[0,0,width,height];
     const scale=Math.min(dpi/72,Math.sqrt(MAX_PIXELS/((r-l)*(b-t))),8000/(r-l),8000/(b-t));
@@ -104,6 +104,16 @@ var FulltextOCR = (() => {
         return draw.promise;
       },35000,()=>job.check());
       job.check();
+      if (jpeg && padding>0 && padding<=1 && frame.height<=144 && frame.width<960) {
+        // The detector needs white margins around a raised group.
+        // Real neighbours may touch the crop. Keep only its own pixels.
+        const m=Math.ceil(padding*frame.height);
+        const cut=ctx.getImageData(0,0,frame.width,frame.height);
+        canvas.width+=2*m;canvas.height+=2*m;
+        ctx.fillStyle="white";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.putImageData(cut,m,m);
+      }
       if (jpeg) return canvas.toDataURL("image/jpeg",.94);
       const raw=ctx.getImageData(0,0,canvas.width,canvas.height).data;
       // Avoid transferring a cross-compartment canvas view to the worker.
@@ -173,17 +183,49 @@ var FulltextOCR = (() => {
     s.tail=null;
     if (!inspect) return FulltextAI.finish(layout,s.ai);
     const {full,scan,broken}=inspect;
+    if(scan)layout.scanned=true;
     const english=!!globalThis.FulltextLocale?.en;
     const announce=desc=>job.report(english ? "Page "+number+" / "+total+" · Local OCR · "+globalThis.FulltextLocale.t(desc)+"…" : "第 "+number+" / "+total+" 页 · 本地 OCR "+desc+"…",3+2*(number-1)/total);
     const changes=[],shapes=new Map();
-    let extras=[],tail;
+    let extras=[],tail,onlyReferences=false;
     try {
       let pageRows=pp?.rows||[];
       if (full) {
         announce(pageRows.length?"核对本地识别行坐标":scan?"识别扫描页":"复核整页");
         if (!pageRows.length) pageRows=await recognize(layout,null,job,broken,shapes);
         FulltextAI.mark(pageRows,layout.regions,s.ai);
-        if (scan && pp?.rows?.length) pageRows=R.mergeScanPrefixes(pageRows);
+        if (scan && pp?.rows?.length){
+          pageRows=R.scanRows(R.mergeScanPrefixes(pageRows),layout.regions,width,height);
+          onlyReferences=R.scanReferences(pageRows,layout.regions);
+          if(!onlyReferences){
+            const gaps=R.scanGaps(pageRows,layout.regions,width,height,
+              lines.map(l=>l.rect).concat(layout.blocks.map(b=>b.rect)));
+            if(s.verify)for(const gap of gaps.slice(0,3)){
+              job.check();
+              try{
+                const local=await recognize(layout,gap.crop,job,[],new Map());
+                const line=R.scanGapLine(gap,local);
+                if(line){pageRows.push(line);s.repaired++;}
+              }catch{
+                job.check(); // preserve the scanned strip if recognition was unavailable
+              }
+            }
+          }
+          const displays=(layout.regions||[]).filter(r=>r.role==="formula" && r.latex);
+          if(s.verify && (displays.length || pageRows.some(R.needsWordCheck))){
+            try{
+              const alternate=await recognize(layout,null,job,[],new Map());
+              s.repaired+=R.checkWords(pageRows,alternate);
+              for(const reg of displays){
+                const row=R.align(reg,alternate);
+                if(row?.conf>=90 && row.text.length<=280 && row.words.every(w=>w.conf>=75))
+                  reg.witness=row.text;
+              }
+            }catch{
+              job.check(); // retain the primary reading if word verification was unavailable
+            }
+          }
+        }
         job.check();
       }
       for (const [i,line] of broken.entries()) {
@@ -216,13 +258,7 @@ var FulltextOCR = (() => {
         extras=extras.filter(block=>{
           if (!scan && (block.lines.length<2 || block.text.length<70)) return false;
           if (FulltextAI.legend(block,width)) return false;
-          for (const rect of keep) {
-            if (!R.intersection(block.box,rect)) continue;
-            if (rect[3]<=block.rect[1]+.25) block.box[1]=Math.max(block.box[1],rect[3]);
-            else if (rect[1]>=block.rect[3]-.25) block.box[3]=Math.min(block.box[3],rect[1]);
-            else if (R.intersection(block.rect,rect)>1) return false;
-          }
-          return block.box[3]-block.box[1]>3;
+          return R.safeScanBox(block,keep);
         });
       }
       job.check();
@@ -238,7 +274,7 @@ var FulltextOCR = (() => {
       s.pages++;
       s.added+=extras.length;
       s.repaired+=changes.length;
-      if ((broken.length>changes.length || (scan&&!extras.length&&!layout.blocks.length)) &&
+      if ((broken.length>changes.length || (scan&&!onlyReferences&&!extras.length&&!layout.blocks.length)) &&
           s.review.at(-1)!==number) s.review.push(number);
     } catch(e) {
       job.check();

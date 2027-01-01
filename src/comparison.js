@@ -28,14 +28,31 @@ var FulltextComparison = (() => {
     return pairs;
   }
 
-  function isCandidate(item) {
-    if (!item?.isPDFAttachment()) return false;
-    const title = item.getField("title");
-    const filename = item.attachmentFilename || "";
-    return /^(?:双语全文|单栏双语|Paired pages|Paired columns)\s*·/.test(title) ||
-      /(?:双语(?:全文)?| - Paired (?:pages|columns))\.pdf$/i.test(filename) ||
-      /双语全文/.test(filename) && !/左右并排/.test(filename);
+  // The menu can inspect an attachment's title and filename synchronously.
+  // The converter must still verify the document itself before importing it.
+  function format(item) {
+    if (!item?.isPDFAttachment()) return null;
+    const title = item.getField("title") || "";
+    const file = item.attachmentFilename || "";
+    const suffix = value => value.trim().replace(/\.pdf$/i, "").replace(/ - v?\d+\.\d+\.\d+$/i, "")
+      .split(/\s+-\s+/).pop();
+    const heading = title.includes("·") ? title.slice(0,title.indexOf("·")).trim() : "";
+    // Some libraries rename attachment files from the parent metadata.
+    // Also recognize the archived output suffix on the attachment title.
+    for (const label of [heading, suffix(file), suffix(title)]) {
+      if (/^(?:左右并排|Side by side)$/i.test(label)) return "Spread";
+      if (/^(?:单栏左右并排|Columns side by side)$/i.test(label)) return "ColumnSpread";
+      if (/^(?:双语全文|双语逐页|双语|Paired pages)$/i.test(label)) return "Dual";
+      if (/^(?:单栏双语|Paired columns)$/i.test(label)) return "ColumnDual";
+      if (/^(?:纯译文|单栏译文|Translation|Single column)$/i.test(label)) return null;
+    }
+    if (/双语全文/.test(file) && !/左右并排/.test(file)) return "Dual";
+    if (/双语\.pdf$/i.test(file)) return /单栏双语\.pdf$/i.test(file) ? "ColumnDual" : "Dual";
+    return null;
   }
+
+  const isCandidate = item => !!format(item)?.endsWith("Dual");
+  const isSpread = item => !!format(item)?.endsWith("Spread");
 
   function canCompare(reader) {
     return sessions.has(reader) || isCandidate(reader._item) ||
@@ -217,5 +234,5 @@ var FulltextComparison = (() => {
     if (pref && Zotero.Prefs.get(pref)) return start(reader);
   }
 
-  return { read, pairsForLabels, isCandidate, canCompare, start, stop, resume, close, isOpen: reader => sessions.has(reader) };
+  return { read, pairsForLabels, format, isCandidate, isSpread, canCompare, start, stop, resume, close, isOpen: reader => sessions.has(reader) };
 })();

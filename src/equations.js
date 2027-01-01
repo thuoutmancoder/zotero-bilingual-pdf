@@ -5,7 +5,7 @@ var FulltextEquations = (() => {
   const latexSymbols = {
     alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε",
     zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ", iota: "ι", kappa: "κ", varkappa: "ϰ",
-    lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", varpi: "ϖ", rho: "ρ", varrho: "ϱ",
+    lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", omicron:"ο", pi: "π", varpi: "ϖ", rho: "ρ", varrho: "ϱ",
     sigma: "σ", varsigma: "ς", tau: "τ", upsilon: "υ", phi: "φ", varphi: "φ",
     chi: "χ", psi: "ψ", omega: "ω", imath: "ı", jmath: "ȷ",
     Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π",
@@ -19,7 +19,7 @@ var FulltextEquations = (() => {
     longrightarrow: "→", longleftarrow: "←", longleftrightarrow: "↔",
     Rightarrow: "⇒", Leftarrow: "⇐", Leftrightarrow: "⇔",
     Longrightarrow: "⇒", Longleftarrow: "⇐", Longleftrightarrow: "⇔",
-    rightleftharpoons: "⇌", rightleftarrows: "⇄", leftrightarrows: "⇄",
+    rightleftharpoons: "⇌", rightleftarrows: "⇄", leftrightarrows: "⇆",
     uparrow: "↑", downarrow: "↓", nearrow: "↗", searrow: "↘", mapsto: "↦",
     circ: "°", degree: "°", prime: "′", dagger: "†", ddagger: "‡",
     partial: "∂", nabla: "∇", parallel: "∥", perp: "⊥", bot: "⊥", top: "⊤", angle: "∠",
@@ -55,7 +55,7 @@ var FulltextEquations = (() => {
     ["→", " \\to "], ["←", " \\leftarrow "], ["↔", " \\leftrightarrow "], ["⇌", " \\rightleftharpoons "],
     ["√", "\\sqrt"], ["∑", "\\sum "], ["∫", "\\int "], ["∮", "\\oint "], ["∏", "\\prod "],
     ["∂", "\\partial "], ["∇", "\\nabla "], ["∞", "\\infty "], ["Å", "\\text{Å}"],
-    ["−", "-"], ["–", "-"], ["°", "^\\circ"], ["′", "'"], ["″", "''"]
+    ["−", "-"], ["°", "^\\circ"], ["′", "'"], ["″", "''"], ["%", "\\%"]
   ]);
 
   const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, ch =>
@@ -66,17 +66,18 @@ var FulltextEquations = (() => {
     // as their operands. Otherwise Gecko emits them after the number.
     return `.eq-box{display:flex;align-items:center;justify-content:center;width:100%;height:100%;gap:8pt;color:#111827}` +
       `.eq-body{flex:1;text-align:center;white-space:nowrap}` +
-      `.eq-native .eq-body,.eq-left .eq-body{text-align:left}.eq-native math{font-family:"Cambria Math","STIX Two Math","Latin Modern Math","STIXGeneral",math;font-size:1em;math-style:normal}` +
+      `.eq-body>sub,.eq-body>sup{font-size:74%;line-height:1.2}` +
+      `.eq-native .eq-body,.eq-left .eq-body{text-align:left}.eq-native math{font-family:"SFB STIX","Cambria Math","STIX Two Math","Latin Modern Math","STIXGeneral",math;font-size:1em;math-style:normal}` +
       `.eq-native.eq-below{flex-direction:column;gap:0;align-items:stretch}.eq-below .eq-body{flex:none}.eq-below .eq-num{text-align:right}` +
       `.eq-native math *,.eq-native .eq-num{position:relative;z-index:0;isolation:isolate}` +
-      `.eq-native mtext{font-family:"Times New Roman","Times","Liberation Serif",serif}` +
+      `.eq-native mtext{font-family:"SFB STIX","STIX Two Text","Times New Roman","Times","Liberation Serif",serif}` +
       `.eq-native .eq-small{font-size:72%;math-depth:0}.eq-native .eq-tall{display:inline-block;transform:scaleY(1.65);transform-origin:50% 52%}` +
       `.eq-native .eq-index{font-size:72%;line-height:0}.eq-native .eq-fence{display:inline-block;transform:scale(1.45,2.6);transform-origin:50% 55%;margin:0 .06em}` +
       `.eq-native .eq-over{border-top:.055em solid currentColor;padding:.08em .04em 0 0}` +
-      `.eq-native .eq-root{font-family:"Cambria Math","STIX Two Math","STIXGeneral","Apple Symbols",serif;display:inline-block;transform-origin:50% 80%;margin-right:-.074em}` +
+      `.eq-native .eq-root{font-family:"SFB STIX","Cambria Math","STIX Two Math","STIXGeneral","Apple Symbols",serif;display:inline-block;transform-origin:50% 80%;margin-right:-.074em}` +
       `.eq-native .eq-root.short{transform:scaleY(.96)}.eq-native .eq-root.lower{transform:scaleY(1.09)}` +
       `.eq-native .eq-root.tall{transform:scaleY(1.565)}.eq-native .eq-root.outer{transform:scaleY(1.8)}` +
-      `.eq-num{flex:0 0 auto;font-family:"Times New Roman","Times","Liberation Serif",serif;color:#111827}` +
+      `.eq-num{flex:0 0 auto;font-family:"SFB STIX","STIX Two Text","Times New Roman","Times","Liberation Serif",serif;color:#111827}` +
       `.m-frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;font-size:86%;line-height:1.08;margin:0 2pt}` +
       `.m-num{border-bottom:0.65pt solid currentColor;padding:0 2.5pt}` +
       `.m-den{padding:0 2.5pt}` +
@@ -86,6 +87,8 @@ var FulltextEquations = (() => {
       `.m-over{border-top:0.6pt solid currentColor;display:inline-block;padding-top:0.5pt}` +
       `.m-under{border-bottom:0.6pt solid currentColor;display:inline-block;padding-bottom:0.5pt}` +
       `.m-bigop{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 2pt}` +
+      `.m-pair{display:inline-grid;grid-template-columns:max-content;grid-template-rows:.69em .69em;vertical-align:middle;text-align:left;text-indent:0}` +
+      `.m-pair>sup,.m-pair>sub{grid-area:1/1;font-size:69%;line-height:1;vertical-align:baseline}.m-pair>sub{grid-area:2/1}` +
       `.m-bigsym{font-size:125%}.m-lim{font-size:68%;line-height:1}` +
       `.m-bold{font-weight:700}.m-rm{font-style:normal}.m-it{font-style:italic}.m-cal{font-style:italic;letter-spacing:0.2pt}` +
       `.m-matrix{display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 2pt}` +
@@ -108,6 +111,7 @@ var FulltextEquations = (() => {
     if (pos >= s.length || s[pos] !== "{") return ["", pos];
     let depth = 0;
     for (let i = pos; i < s.length; i++) {
+      if (s[i] === "\\") { i++; continue; }
       if (s[i] === "{") depth++;
       else if (s[i] === "}") {
         depth--;
@@ -171,10 +175,13 @@ var FulltextEquations = (() => {
   }
 
   function endsWithOperand(htmlOut) {
+    // The sign of an ion is inside its exponent. A following + or −
+    // separates reactants and must not be treated as another unary sign.
+    if(/<\/su[bp]>(?:<\/span>)*$|&gt;$/.test(htmlOut))return true;
     const plainTail = htmlOut.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
     if (!plainTail) return false;
     const last = plainTail.at(-1);
-    return !("([{|/+-−±∓×·∙=≈≃≅≠≤≥≡∝≜≐≪≫→←↔⇒⇐⇔⇌⇄↦<>\u2009 ".includes(last));
+    return !("([{|/+-−–±∓×·∙=≈≃≅≠≤≥≡∝≜≐≪≫→←↔⇒⇐⇔⇌⇄↦<>\u2009 ".includes(last));
   }
 
   function appendRelation(out, sym, inScript) {
@@ -187,6 +194,72 @@ var FulltextEquations = (() => {
     if (inScript || !endsWithOperand(out)) return out + (sym === "-" ? "−" : escapeHTML(sym));
     const trimmed = out.replace(/[ \u2009]+$/, "");
     return trimmed + " " + (sym === "-" ? "−" : escapeHTML(sym)) + " ";
+  }
+
+  // A coordinate and its power share a base. An ionic charge should
+  // follow the atom count, in printed order. Never stack a citation.
+  function pairKind(prefix,sub,sup) {
+    const base=prefix.trimEnd().at(-1);
+    if(!base || !/[a-zA-Zα-ωΑ-Ω)\]]/u.test(base) ||
+        !/^[a-zA-Zα-ωΑ-Ω0-9]{1,5}$/u.test(sub))return "";
+    if(/^\d{1,3}$/.test(sub) && /^(?:[1-9]\d?)?[+−-]$/.test(sup))return "charge";
+    if(!/^[+−-]?(?:\d{1,3}|[a-zA-Zα-ωΑ-Ω])$/u.test(sup))return "";
+    if(/^\d$/.test(sub) && /^\d/.test(sup) &&
+        /(?:[HCNOSFPKI]|[A-Z][a-zA-Z])\s*$/.test(prefix))return "";
+    return "power";
+  }
+
+  // Adjacent upper and lower scripts may be stacked or printed one
+  // after another. Preserve that distinction only with complete glyph
+  // coverage. An ambiguous pair remains on the original page.
+  function scriptPairs(line) {
+    const text=FulltextText.explicitIndices?.(line.text)??line.text;
+    const count=text.match(/<\/su[bp]>\s*<su[bp]>/gi)?.length;
+    if(!count)return [];
+    const flat=s=>s.normalize("NFKC").replace(/\s/gu,"").replace(/−/g,"-");
+    if(!Array.isArray(line.glyphBoxes) || line.glyphBoxes.some(g=>typeof g?.[0]!=="string"))return;
+    const glyphs=(line.glyphBoxes||[]).filter(g=>flat(g[0]));
+    if(!glyphs.length || glyphs.some(g=>flat(g[0]).length!==1) ||
+        glyphs.map(g=>flat(g[0])).join("")!==flat(FulltextText.plain(text)))return;
+    const runs=FulltextText.runs(text);
+    const pairs=[];
+    let pos=0;
+    for(const [i,run] of runs.entries()){
+      const prev=runs[i-1];
+      if(run.kind && prev?.kind) {
+        if(runs[i-2]?.kind || !runs[i-2] || prev.kind===run.kind)return;
+        const lowerFirst=prev.kind==="sub";
+        const lower=lowerFirst?prev:run,upper=lowerFirst?run:prev;
+        const kind=pairKind(runs[i-2].text,lower.text,upper.text);
+        if(!kind)return;
+        const first=glyphs[pos-flat(prev.text).length],next=glyphs[pos];
+        if(!first || !next)return;
+        const [sub,sup]=lowerFirst?[first,next]:[next,first];
+        const dy=(sub[2]+sub[4]-sup[2]-sup[4])*.5,em=line.size||9;
+        const overlap=Math.min(sub[3],sup[3])-Math.max(sub[1],sup[1]);
+        if(!Number.isFinite(dy+overlap) || dy<-.18*em || overlap>.1*em && dy<.2*em)return;
+        pairs.push({lowerFirst,stack:kind==="power" && overlap>.1*em});
+      }
+      pos+=flat(run.text).length;
+    }
+    // This also rejects a separating space (possibly a lost operator),
+    // merged duplicate tags or a third index without its own base.
+    if(pairs.length===count)return pairs;
+  }
+
+  function alignScripts(html,eq) {
+    if(eq.lines.length!==1 || !eq.lines[0].glyphBoxes?.length)return html;
+    const pairs=scriptPairs(eq.lines[0]);
+    if(!pairs?.some(p=>p.stack))return html;
+    let index=0,valid=true;
+    const out=html.replace(/<(sub|sup)>[^<]+<\/\1><(sub|sup)>[^<]+<\/\2>/g,(s,a,b)=>{
+      const pair=pairs[index++];
+      if(!pair || a===b || pair.lowerFirst!==(a==="sub"))valid=false;
+      // Keep the original selection order, even if the upper index
+      // came first. Only CSS grid placement changes.
+      return pair?.stack ? '<span class="m-pair">'+s+'</span>' : s;
+    });
+    return valid && index===pairs.length ? out : html;
   }
 
   function renderLatexExpr(expr, opts = {}) {
@@ -208,7 +281,7 @@ var FulltextEquations = (() => {
   function renderLatexTokens(s, opts = {}) {
     const inText = !!opts.inText;
     const inScript = !!opts.inScript;
-    let out = "", i = 0;
+    let out = "", i = 0, angleEnd=-1;
     while (i < s.length) {
       const ch = s[i];
       if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
@@ -506,12 +579,27 @@ var FulltextEquations = (() => {
         out += pCount === 2 ? "″" : pCount === 3 ? "‴" : "′".repeat(pCount);
         continue;
       }
+      if(!inText && !inScript && (ch==="<" || ch===">")){
+        // Keep physical means such as <K> literal and tight, but set
+        // strict comparisons with the same spacing as ≤ and ≥.
+        if(ch==="<"){
+          const mean=s.slice(i).match(/^<[^<>=]{1,52}>/u);
+          if(mean && (!endsWithOperand(out) || !/^\s*[\p{L}\p{N}]/u.test(s.slice(i+mean[0].length))))
+            angleEnd=i+mean[0].length-1;
+        }
+        if(i>angleEnd){
+          const pair=s[i+1]==="=" || s[i+1]===ch;
+          out=appendRelation(out,pair?s.slice(i,i+2):ch,false);
+          i+=pair?2:1;
+          continue;
+        }
+      }
       if (!inText && binaryRelChars.has(ch)) {
         out = appendRelation(out, ch, inScript);
         i++;
         continue;
       }
-      if (!inText && (ch === "+" || ch === "-" || ch === "−")) {
+      if (!inText && (ch === "+" || ch === "-" || ch === "−" || ch === "–")) {
         out = appendBinaryOp(out, ch === "−" ? "-" : ch, inScript);
         i++;
         continue;
@@ -543,9 +631,10 @@ var FulltextEquations = (() => {
 
   function stripDelimiters(latex) {
     let s = String(latex ?? "").trim();
-    if ((s.startsWith("$$") && s.endsWith("$$")) || (s.startsWith("\\[") && s.endsWith("\\]"))) {
+    if ((s.startsWith("$$") && s.endsWith("$$")) || (s.startsWith("\\[") && s.endsWith("\\]")) ||
+        (s.startsWith("\\(") && s.endsWith("\\)"))) {
       s = s.slice(2, -2).trim();
-    } else if ((s.startsWith("$") && s.endsWith("$")) || (s.startsWith("\\(") && s.endsWith("\\)"))) {
+    } else if (s.startsWith("$") && s.endsWith("$")) {
       s = s.slice(1, -1).trim();
     }
     return s;
@@ -565,9 +654,67 @@ var FulltextEquations = (() => {
     "mathfrak", "mathscr", "mathcal", "mathbb", "operatorname", "bf", "it", "rm", "sf", "tt", "cal"
   ]);
 
+  // Use the renderer's argument parser to catch incomplete model output.
+  // An empty slot otherwise produces plausible HTML with a missing term.
+  function completeOperands(s) {
+    // A single unbraced signed charge such as e^- already has its
+    // operand. A sign on the baseline at the end is still incomplete.
+    if (!/\^\s*[+\-−]\s*[.,;]?$/u.test(s) &&
+        /(?:[_^=≈≃≅≠≤≥≡∝≜≐≪≫→←↔⇒⇐⇔⇌⇄↦×÷±∓*/+−–-]|\\(?:times|cdot|div|pm|mp|to|approx|neq|leq?|geq?))\s*[.,;]?$/u.test(s))return false;
+    for(const m of s.matchAll(/(?<!\\)(?:\\(sqrt|(?:d|t|c)?frac|stackrel|overset|underset)\b|[_^])/g)) {
+      let pos=m.index+m[0].length;
+      while(/\s/.test(s[pos]||""))pos++;
+      if(m[1]==="sqrt" && s[pos]==="["){
+        const stop=s.indexOf("]",pos+1);
+        if(stop<0 || !s.slice(pos+1,stop).trim())return false;
+        pos=stop+1;
+      }
+      const count=m[1] && m[1]!=="sqrt" ? 2 : 1;
+      for(let j=0;j<count;j++){
+        const [value,end]=readArg(s,pos);
+        if(!value.trim() || /^[_^}\])=]$/.test(value))return false;
+        pos=end;
+      }
+    }
+    return true;
+  }
+
+  // A one-sided delimiter is local to its own \left...\right pair. It
+  // must not disable balance checking everywhere else in the formula.
+  function completeDelimiters(s) {
+    const mates={"(":")","[":"]","{":"}","⌈":"⌉","⌊":"⌋","⟨":"⟩","|":"|","‖":"‖"};
+    const stack=[];
+    function close(c,scaled) {
+      const opening=stack.pop();
+      if(!opening || opening.scaled!==scaled)return false;
+      const a=opening.c;
+      if(scaled && (!c || !a))return true;
+      if(mates[a]===c)return true;
+      return (a==="[" && c===")" || a==="(" && c==="]") && /\\(?:not)?in\b/.test(s);
+    }
+    for(let i=0;i<s.length;i++){
+      const c=s[i];
+      if(c==="\\"){
+        const command=s.slice(i).match(/^\\(left|right)(?![a-zA-Z])\s*/);
+        if(!command){i++;continue;}
+        const start=i+command[0].length,[sign,end]=readDelimiter(s,start);
+        if(end<=start)return false;
+        if(command[1]==="left"){
+          if(sign && !Object.hasOwn(mates,sign))return false;
+          stack.push({c:sign,scaled:true});
+        } else if(!close(sign,true))return false;
+        i=end-1;
+      }else if("([{".includes(c))stack.push({c,scaled:false});
+      else if(")]}".includes(c) && !close(c,false))return false;
+    }
+    return !stack.length;
+  }
+
   function validateLatex(latex) {
+    if(typeof latex!=="string")return null;
     const s = stripDelimiters(latex);
     if (!s || s.length > 1200) return null;
+    if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s) || !completeOperands(s))return null;
     if (/\bobject\s+Object\b|\b(?:undefined|NaN)\b|\\sqrt\s*\[\s*\[/i.test(s)) return null;
     // OCR sometimes emits an unescaped command inside another word,
     // or copies the sentence introducing a display into the expression.
@@ -591,43 +738,13 @@ var FulltextEquations = (() => {
     if (/(?<![\\A-Za-z])(?:varepsilon|vartheta|varphi|infty|propto|triangleq|rightleftharpoons|mathrm|mathcal|mathbb|operatorname|displaystyle|textstyle|textbf|textit|textrm|left|right)(?![A-Za-z])/.test(s)) return null;
     if (/\\\s+(?:mathrm|mathit|mathbf|mathsf|mathtt|mathcal|mathbb|operatorname|text|scriptsize|footnotesize|tiny|small|large|left|right|frac|dfrac|tfrac|cfrac|sqrt|alpha|beta|gamma|delta|epsilon|varepsilon|eta|theta|lambda|mu|nu|pi|rho|sigma|tau|phi|varphi|omega|langle|rangle|vert|Vert)\b/.test(s)) return null;
     const noEnv = s.replace(/\\begin\{(cases|pmatrix|bmatrix|vmatrix|Vmatrix|matrix|aligned|array|split)\}[\s\S]*?\\end\{\1\}/g, "");
-    if (/\\\\/.test(noEnv)) return null;
+    if (/\\\\|\\(?:begin|end)\b/.test(noEnv)) return null;
     if (/\{\{\}\}|\\(?:left|right)\s*\\?\{\s*\}|\{\s*(?:sf|bf|rm|it|tt|cal)\s+[A-Za-z]/.test(s)) return null;
     if (/\\[a-zA-Z]+\\_|\b[A-Za-z]\\_[A-Za-z0-9]/.test(s)) return null;
-    if ((s.match(/\\left(?![a-zA-Z])/g) || []).length !== (s.match(/\\right(?![a-zA-Z])/g) || []).length) return null;
     if (/\\(?:sqrt|(?:c|d|t)?frac)\s*\{(?:[^{}]|\{[^{}]*\})*[+\-−*/=]\s*\}/.test(s) ||
         /(?<!\^\{\d*)(?<!\^\{)[+\-−*/=]\s*\}\s*(?:\\[a-zA-Z]+|[A-Za-z0-9(])/.test(s)) return null;
     if (/\\(?:c|d|t)?frac\s*\{\s*\\h?phantom\{[^{}]*\}\s*\}/.test(s)) return null;
-    let depth = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === "\\" && (s[i + 1] === "{" || s[i + 1] === "}")) { i++; continue; }
-      if (s[i] === "{") depth++;
-      else if (s[i] === "}") {
-        depth--;
-        if (depth < 0) return null;
-      }
-    }
-    if (depth !== 0) return null;
-    // Check balanced () and [] outside \left...\right one-sided delimiters
-    const stripped = s
-      .replace(/\\(?:left|right)\s*(?:\\[a-zA-Z]+|\\.|.)/g, m => {
-        const tail = m.replace(/^\\(?:left|right)\s*/, "");
-        return tail === "(" || tail === ")" || tail === "[" || tail === "]" ? tail : "";
-      });
-    const hasLeftDot = /\\left\s*\./.test(s), hasRightDot = /\\right\s*\./.test(s);
-    if (!hasLeftDot && !hasRightDot) {
-      let pDepth = 0, bDepth = 0;
-      for (let i = 0; i < stripped.length; i++) {
-        if (stripped[i] === "\\") { i++; continue; }
-        if (stripped[i] === "(") pDepth++;
-        else if (stripped[i] === ")") { pDepth--; if (pDepth < 0 && !/\\in\b/.test(s)) return null; }
-        else if (stripped[i] === "[") bDepth++;
-        else if (stripped[i] === "]") { bDepth--; if (bDepth < 0 && !/\\in\b/.test(s)) return null; }
-      }
-      if (pDepth !== 0 || bDepth !== 0) {
-        if (!(/\\in\b/.test(s) && pDepth + bDepth === 0)) return null;
-      }
-    }
+    if(!completeDelimiters(s))return null;
     if (s.replace(/\s+/g, "").length < 2) return null;
     if (!/[A-Za-z0-9α-ωΑ-Ω=≈≃≠≤≥+\-*/^_\\]/.test(s)) return null;
     return s;
@@ -663,8 +780,24 @@ var FulltextEquations = (() => {
     return value;
   }
 
-  function reconcileWithNative(latex, eq) {
-    if (typeof latex!=="string") return null;
+  // A plausible formula in an image is not evidence of the printed
+  // operands. Compare a second reading, case, digits and operators intact.
+  // Plain OCR cannot attest to baseline shifts, fractions or matrices.
+  function confirmedScan(latex, witness) {
+    if(typeof witness!=="string" || !witness || witness.length>280 || typeof latex!=="string")return false;
+    const flat=s=>s.replace(/\s/g,"").replace(/[−–]/g,"-");
+    const math=flat(latex.replace(/\\(?:mathrm|mathit|mathbf)\{([a-zA-Z0-9]+)\}/g,"$1")
+      .replace(/\\times\b/g,"×").replace(/\\(?:,|;|:| )/g,""));
+    return /^[A-Za-z0-9+×()−.,/-]+=[A-Za-z0-9+×()−.,/-]+$/.test(math) &&
+      math===flat(witness);
+  }
+
+  // The detector answers "where?". A separate decision answers "what is
+  // printed there?". A location score cannot compensate for a lost minus
+  // sign. Keep a reason for each unsuccessful route, without storing text.
+  function assessCandidate(latex, eq) {
+    const reject=reason=>({latex:null,reason});
+    if (typeof latex!=="string" || !latex.trim()) return reject("no-reading");
     // Repair a style command with no operand only when the native base
     // is actually printed at the start of the equation.
     const broken=latex.match(/^\s*([A-Za-z])(?:mathrm|mathit|mathbf)(?=[_^])/);
@@ -674,8 +807,10 @@ var FulltextEquations = (() => {
       if(initial===broken[1])latex=broken[1]+latex.slice(broken[0].length);
     }
     let s = validateLatex(latex);
-    if (!s) return null;
-    if (!eq?.lines?.length) return s;
+    if (!s) return reject("invalid-latex");
+    if (!eq?.lines?.length) {
+      return confirmedScan(s,eq?.witness) ? {latex:s,evidence:"witness"} : reject("no-witness");
+    }
     const nativeHtml = eq.lines.map(l => l.text || "").join(" ");
     const nativePlain = eq.lines.map(l => typeof FulltextText?.plain === "function"
       ? FulltextText.plain(l.text || "") : String(l.text || "").replace(/<[^>]+>/g, "")).join(" ");
@@ -689,29 +824,105 @@ var FulltextEquations = (() => {
     if (/H(?:<sub>)?2(?:<\/sub>)?\s*,\s*oxidation/iu.test(nativeHtml) && !/H(?:<sub>)?1/iu.test(nativeHtml)) {
       s = s.replace(/(H\s*_?\s*\{?\s*)1(\s*\}?\s*,\s*o\s*x\s*i\s*d)/gi, "$12$2");
     }
-    if (/%/.test(nativePlain) && !/%/.test(s)) return null;
+    if (/%/.test(nativePlain) && !/%/.test(s)) return reject("missing-percent");
     if (/=/.test(nativePlain) &&
         !/[=≈≃≅≠≤≥≡∝→←↔⇌⇄≜]|\\(?:approx|simeq|equiv|neq|ne|leq|le|geq|ge|propto|to|rightarrow|longrightarrow|leftrightarrow|rightleftharpoons|triangleq)\b/.test(s)) {
-      return null;
+      return reject("missing-relation");
     }
     const nativeCore = nativePlain.replace(/[\s\u0300-\u036f\u00af\u203e¯⎛⎝⎞⎠⎡⎣⎤⎦∣⃒()[\]{}.,;:]/gu, "");
-    const candPlain = renderLatexExpr(s).replace(/<[^>]+>/g, "").replace(/&[a-z]+;|&#\d+;/gi, "x");
+    const candPlain = renderedTokens(s);
     const candCore = candPlain.replace(/[\s()[\]{}.,;:]/gu, "");
-    if (nativeCore.length >= 8 && candCore.length < nativeCore.length * 0.48) return null;
+    if (nativeCore.length >= 8 && candCore.length < nativeCore.length * 0.48) return reject("content-ratio");
     // Reject if a standalone native physics variable (e.g. f in πfc^{-1} / 2πfd/c) disappeared completely
     const nativeVarsSrc = nativeHtml
       .replace(/<su[bp]>[^<]*<\/su[bp]>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
       .replace(/\b(?:arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|log|lg|ln|exp|lim|max|min|det|abs)\b/gi, " ");
     const candLower = candPlain.toLowerCase();
     for (const m of nativeVarsSrc.matchAll(/\b(fc|fd|nc|fm|dm)\b|(?<![A-Za-z])([b-df-hj-np-zB-DF-HJ-NP-Z])(?![A-Za-z])/g)) {
       const letters = m[1] || m[2];
       for (const ch of letters) {
-        if (!candLower.includes(ch.toLowerCase())) return null;
+        if (!candLower.includes(ch.toLowerCase())) return reject("missing-variables");
       }
     }
-    if (!consistentGlyphs(eq, candPlain, s)) return null;
-    return validateLatex(s);
+    if (!consistentGlyphs(eq, candPlain, s)) return reject("glyph-mismatch");
+    const valid=validateLatex(s);
+    if (!valid) return reject("invalid-latex");
+    const ir=globalThis.FulltextMathDocument;
+    if(ir && eq.lines.length===1 && !eq.lines[0].ocr && !eq.lines[0].rotation &&
+       FulltextText.compactDisplay?.(nativeHtml,true) && /<su[bp]>/i.test(FulltextText.explicitIndices(nativeHtml))) {
+      // A token inventory cannot distinguish an exponent of a denominator
+      // from a power of the complete ratio. Use exact attachment when the
+      // source itself encodes indices and the same ordered atoms are present.
+      const source=eq.mathDocument?.native||ir.span(nativeHtml,{source:"native"});
+      const target=ir.latex(valid,{source:"proposal",symbols:latexSymbols});
+      const relation=ir.compare(source,target);
+      // A nested count in an element name can be a more precise rendering
+      // of a single lowered label (H2,oxidation). The per-glyph comparison
+      // above already requires the whole label on the same side of its base.
+      const lowered=/<sub>[^<]*[A-Z][a-z]?\d{1,3}[^<]*<\/sub>/.test(nativeHtml) &&
+        /_\{[^{}]*[A-Z][a-z]?_(?:\d|\{\d{1,3}\})[^{}]*\}/.test(valid);
+      if(!relation.ok&&relation.reason==="attachment"&&!lowered&&
+         !/[′″’'"\u00b0]/.test(nativeHtml))return reject("glyph-mismatch");
+    }
+    return {latex:valid,evidence:eq.lines.every(l=>l.glyphBoxes?.length && !l.ocr) ? "glyphs" : "text"};
+  }
+
+  function reconcileWithNative(latex,eq) {
+    return assessCandidate(latex,eq).latex;
+  }
+
+  function consider(eq,latex,route) {
+    // When no embedded font map is available, bare words in a recovered
+    // reaction would be typeset as individual variables. Keep the exact
+    // printed prefix as text before validating the fallback expression.
+    if(route==="native" && typeof latex==="string" && eq.lines?.length===1){
+      const lead=eq.lines[0].text.match(/^\s*([A-Za-z]{2,18} [A-Za-z]{2,18}\s*[:：]\s*)(?=[^:：\n]*[→⇌↔])/u)?.[1];
+      if(lead && latex.startsWith(lead))latex="\\text{"+lead+"}"+latex.slice(lead.length);
+    }
+    const result=assessCandidate(latex,eq);
+    const ir=globalThis.FulltextMathDocument,doc=eq.mathDocument;
+    if (result.reason) {
+      if(doc&&ir)ir.offer(doc,ir.ink(result.reason,{},{source:route}),{accept:false,reason:result.reason});
+      (eq.rejections??=[]).push({route,reason:result.reason});
+      return false;
+    }
+    if(ir&&doc) {
+      const candidate=ir.latex(result.latex,{source:route,symbols:latexSymbols});
+      const score=route==="native"?.86:result.evidence==="witness"?.65:.72;
+      const reading=ir.offer(doc,candidate,{confidence:candidate.unresolved?0:score});
+      if(!reading.accept){
+        (eq.rejections??=[]).push({route,reason:"structure-conflict"});
+        return false;
+      }
+      if(doc.native && route!=="native" && ir.compare(candidate,doc.native).ok)
+        ir.offer(doc,doc.native,{confidence:result.evidence==="glyphs"?.91:.72});
+    }
+    eq.latex=result.latex;
+    eq.evidence=result.evidence;
+    eq.route=route;
+    return true;
+  }
+
+  // Only the output of the HTML renderer contains HTML tags. In source
+  // runs <K> is a physical mean, and x < y > z has literal inequalities.
+  // Decode the signs after stripping renderer tags, including for offsets.
+  function renderedTokens(tex, keepIndices=false) {
+    const tags=keepIndices ? /<(?!\/?su[bp]>)[^>]+>/giu : /<[^>]+>/g;
+    return renderLatexExpr(tex).replace(tags,"").replace(/&lt;/g,"<").replace(/&gt;/g,">")
+      .replace(/&[a-z]+;|&#\d+;/gi,"x");
+  }
+
+  // A sorted glyph list cannot distinguish a/b from b/a, or a/(bc)
+  // from (a/b)c. Retain the positions of structural spans in the
+  // renderer's own output, ignoring purely typographic wrappers.
+  function structure(tex) {
+    const stack=[];
+    return renderLatexExpr(tex).replace(/<span\b[^>]*>|<\/span>/g,tag=>{
+      if(tag==="</span>")return stack.pop() ? "\x02" : "";
+      const shape=tag.match(/class="m-(frac|num|den|sqrt|rad|over|under|bigop|lim|matrix|row|cell|bar|dbar)"/)?.[1];
+      stack.push(shape);
+      return shape ? "\x01"+shape+"\x01" : "";
+    });
   }
 
   // A syntactically valid expression can still have a wrong sign, index
@@ -719,41 +930,72 @@ var FulltextEquations = (() => {
   // macro also fails the check. The sorting is only for multi-row groups:
   // the PDF text order in a fraction is often unrelated to reading order.
   function consistentGlyphs(eq, rendered, tex) {
-    const lines=eq.lines.filter(l=>!l.ocr && l.glyphBoxes?.length);
-    if(!lines.length || lines.length!==eq.lines.length)return true;
+    const lines=eq.lines;
+    const measured=lines.every(l=>!l.ocr && l.glyphBoxes?.length);
+    // A bare text skeleton may omit whole runs of indices. Only compare
+    // their positions if there are actual glyphs or explicit index marks.
+    if(!measured && (lines.length!==1 || !FulltextText.compactDisplay?.(lines[0].text,eq.modelDetected) ||
+        !/<su[bp]>/i.test(FulltextText.explicitIndices(lines[0].text))))return true;
     const source=lines.map(l=>FulltextText.plain(l.text)).join("");
-    const atoms=s=>s.normalize("NFKC").replace(/[\s\u0305¯]/gu,"")
+    // Compatibility folding can turn a printed number set into a
+    // variable (ℝ → R), or the length symbol ℓ into a plain l. Keep
+    // explicit mathematical alphabets while comparing ordinary aliases.
+    const atoms=s=>s.replace(/[^ℂℍℕℙℚℝℤℓ\u{1D400}-\u{1D7FF}]+/gu,v=>v.normalize("NFKC"))
+      .replace(/[\s\u0305¯]/gu,"")
       .replace(/[‘’']/g,"′").replace(/["“”]/g,"′′").replace(/−/g,"-")
       .replace(/[∣⃒]/g,"|").replace(/∕/g,"/").replace(/[ϵ]/g,"ε")
       .replace(/[⋅∙]/g,"·").replace(/[.,;:]+$/,"");
-    const a=atoms(source), b=atoms(rendered.replace(/&lt;/g,"<").replace(/&gt;/g,">"));
-    if(/\\(?:mathbf|bf|boldsymbol)\b/.test(tex) && !lines.some(l=>l.bold))return false;
+    const a=atoms(source), b=atoms(rendered);
+    if(/\\(?:mathbf|bf|boldsymbol|bm|textbf)\b/.test(tex) && !lines.some(l=>l.bold))return false;
     // Some subset fonts silently omit minus signs. A native reconstruction
     // that disagrees with the recognized signs must not win by default.
-    if(eq.ppLatex && String(eq.ppLatex).replace(/\\(?:long)?(?:left|right)arrow/g,"")
-        .match(/[−-]/g)?.length > (b.match(/-/g)||[]).length)return false;
+    if(!eq.mixedHint && eq.ppLatex && String(eq.ppLatex).replace(/\\(?:long)?(?:left|right)arrow/g,"")
+        .match(/[−-]/g)?.length > (b.match(/-/g)||[]).length) {
+      // A missing mark is ambiguous. An actual + glyph at exactly the
+      // disputed position is positive evidence against an OCR minus.
+      const hint=validateLatex(eq.ppLatex);
+      if(!hint || !measured || lines.length!==1 || !a.includes("+") || a!==b)return false;
+      const other=atoms(renderedTokens(hint));
+      if(other.length!==a.length || !Array.from(other).every((c,i)=>
+          c===a[i] || c==="-" && a[i]==="+"))return false;
+    }
     if (!a || /[\uFFFD\uE000-\uF8FF]/.test(a))return false;
     const signature=s=>Array.from(s).sort().join("");
     if (signature(a)!==signature(b))return false;
     if (lines.length===1 && a!==b)return false;
+    if(measured && (lines.length>1 ||
+        /\\(?:[cdt]?frac|sqrt|overline|underline|bar|stackrel|overset|underset|begin)\b/.test(tex))){
+      const physical=reconstructLatexFromLines(eq);
+      if(!physical || atoms(structure(physical))!==atoms(structure(tex)))return false;
+    }
     // Counting primes alone cannot distinguish ε′μ″ from ε″μ′. Match
     // the base of each, and require explicit scripts to survive.
     const primes=s=>(s.match(/[A-Za-zα-ωΑ-Ω]′+/gu)||[]).sort().join("");
     if(primes(a)!==primes(b))return false;
-    const scripts=html=>Array.from(html.matchAll(/<(sub|sup)\b[^>]*>(.*?)<\/\1>/gi),
-      m=>m[1]+":"+atoms(m[2].replace(/<[^>]+>/g,""))).sort().join(";");
-    const tags=scripts(lines.map(l=>l.text).join(""));
-    if (tags && tags!==scripts(renderLatexExpr(tex)))return false;
-    return true;
+    // Compare the baseline at each position, not just the sorted digits.
+    // Parse nested tags as runs so that H₂ inside an outer subscript is
+    // compatible with publishers that print the entire label lowered.
+    const scripts=html=>{
+      const indices=[];
+      let offset=0;
+      for(const {kind,text} of FulltextText.runs(html)) {
+        const value=atoms(text);
+        if(kind && value)indices.push((lines.length===1?offset+":":"")+kind+":"+value);
+        offset+=value.length;
+      }
+      return indices.sort().join(";");
+    };
+    const tags=scripts(lines.map(l=>FulltextText.explicitIndices?.(l.text) ?? l.text).join(""));
+    return !tags && lines.length>1 || tags===scripts(renderedTokens(tex,true));
   }
 
-  function partialDisplay(eq,layout) {
-    if (eq.form) return false;
+  function displayRisk(eq,layout) {
+    if (eq.form) return "";
     const [l,t,r,b]=eq.fullRect, em=eq.size||9;
     const [x,y,X,Y]=eq.eraseRect;
-    if(x>l+.25 || y>t+.25 || X<r-.25 || Y<b-.25)return true;
+    if(x>l+.25 || y>t+.25 || X<r-.25 || Y<b-.25)return "clipped";
     const rows=eq.lines.filter(v=>v.glyphBoxes?.length && !v.ocr);
-    if(!rows.length)return false;
+    if(!rows.length)return "";
     // Don't redraw one fragment of a chemical reaction, or a display
     // that is actually part of the text row to its left or right.
     const inline=(layout.blocks||[]).some(block=>block.lines?.some(line=>{
@@ -761,23 +1003,28 @@ var FulltextEquations = (() => {
       return q && Math.min(q[3],b)-Math.max(q[1],t)>em*.35 &&
         Math.max(q[0]-r,l-q[2])<em*1.5;
     }));
-    if(inline)return true;
+    if(inline)return "near-text";
     const src=rows.map(v=>FulltextText.plain(v.text)).join("").trim();
-    if(/['’′]\d|[\u030b\u030f]/.test(src))return true;
-    if(rows.some(v=>/<sub>[^<]*[A-Z][a-z]?\d+[^<]*\([sgl]\)[^<]*<\/sub>/.test(v.text)))return true;
+    if(/['’′]\d|[\u030b\u030f]/.test(src))return "ambiguous-index";
+    if(rows.some(v=>/<sub>[^<]*[A-Z][a-z]?\d+[^<]*\([sgl]\)[^<]*<\/sub>/.test(v.text)))return "ambiguous-index";
     // A large internal gap in an otherwise compact line commonly holds a
     // sign from a font with an incomplete Unicode map. Vertical absolute
     // value bars can be paths, too, and therefore missing from the text.
-    if(rows.some(v=>v.glyphBoxes.some((g,i,gs)=>i && g[1]-gs[i-1][3]>.8*(v.size||em))))return true;
-    if(/\blog\s*\([^()]*[-−][^()]*\)\s*\/\s*\(/i.test(src) && !/[|∣]/.test(src))return true;
+    if(rows.some(v=>v.glyphBoxes.some((g,i,gs)=>i && g[1]-gs[i-1][3]>.8*(v.size||em))))return "glyph-gap";
+    if(/\blog\s*\([^()]*[-−][^()]*\)\s*\/\s*\(/i.test(src) && !/[|∣]/.test(src))return "glyph-gap";
     if(/^(?:[=+]|[₀-₉0-9]?\s*Γ\s*dB\b)/.test(src) || !/[=≈≃≠≤≥≡∝→←↔⇌⇄≜]/u.test(src) &&
-        !rows.some(row=>row.ruleRects?.length))return true;
+        !rows.some(row=>row.ruleRects?.length) &&
+        !(rows.length===1 && FulltextText.compactDisplay?.(rows[0].text,eq.modelDetected)))return "partial";
     // A one-dimensional fallback cannot assign scopes to a root, a
-    // two-dimensional sum, overlapping indices or extensible delimiters.
+    // two-dimensional sum, ambiguous indices or extensible delimiters.
     if(/[√∑∫⎛-⎭\u0305⃒]/u.test(src) || rows.length>5 ||
-        rows.some(v=>/<\/su[bp]>\s*<su[bp]>/i.test(v.text)))return true;
-    if(rows.length>1 && !rows.some(v=>v.ruleRects?.length))return true;
-    return false;
+        rows.some(v=>!scriptPairs(v)))return "complex";
+    if(rows.length>1 && !rows.some(v=>v.ruleRects?.length))return "complex";
+    return "";
+  }
+
+  function partialDisplay(eq,layout) {
+    return !!displayRisk(eq,layout);
   }
 
   const unionRects = rects => [
@@ -791,6 +1038,62 @@ var FulltextEquations = (() => {
     const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]);
     const x1 = Math.min(a[2], b[2]), y1 = Math.min(a[3], b[3]);
     return x1 > x0 && y1 > y0 ? (x1 - x0) * (y1 - y0) : 0;
+  }
+
+  function validBox(box) {
+    return Array.isArray(box) && box.length===4 && box.every(Number.isFinite) &&
+      box[2]>box[0] && box[3]>box[1];
+  }
+
+  // A detector supplies a search window. Ownership is established by
+  // the printed line, never by a region centre or its score alone.
+  function alignRegionLines(region,lines) {
+    const r=region?.rect;
+    if (!validBox(r))return [];
+    return lines.filter(line=>{
+      const q=line?.rect;
+      if (!validBox(q) || !line.glyphBoxes?.length || line.ocr || line.rotation ||
+          line.tableCell || line.identifier || line.ruledCell) return false;
+      const x=(q[0]+q[2])/2, y=(q[1]+q[3])/2;
+      return x>=r[0] && x<=r[2] && y>=r[1] && y<=r[3] &&
+        overlapArea(r,q)>=.66*overlapArea(q,q);
+    });
+  }
+
+  function modelRegions(regions,width,height,vision) {
+    // The layout detector and the formula reader can report the same
+    // box. Pair their evidence without inventing a transcription score.
+    if(!Array.isArray(regions))return [];
+    const result=new Map();
+    // Vision may propose a search window, never a transcription or an
+    // erase command. Only eligible native lines can promote this evidence.
+    const cues=Array.isArray(vision)?vision.slice(0,128).filter(q=>q?.role==="formula" &&
+      q.source==="vision" && Number.isFinite(q.score) && q.score>=.58 && q.score<=1 &&
+      validBox(q.rect) && q.rect[2]-q.rect[0]>=4 && q.rect[3]-q.rect[1]>=3 &&
+      q.rect[3]-q.rect[1]<=Math.min(180,height*.33)).map(q=>({
+        source:"vision",role:"formula",rect:q.rect,score:q.score
+      })):[];
+    for(const r of cues.length?[...cues,...regions]:regions) {
+      if(!r || !/^(?:formula|equation|display_formula|isolate_formula|interline_equation)$/.test(r.role) ||
+          !validBox(r.rect) || r.rect[0]<0 || r.rect[1]<0 ||
+          r.rect[2]>width || r.rect[3]>height ||
+          r.score!=null && (!Number.isFinite(r.score)||r.score<.38||r.score>1))continue;
+      const key=r.rect.join(",");
+      const item=result.get(key)||{rect:r.rect};
+      if(r.source==="vision")item.source="vision";
+      if(Number.isFinite(r.score) && (r.source==="vision" || item.source!=="vision"))
+        item.score=Math.max(item.score||0,r.score);
+      // Angle brackets such as <K> are also used for a physical average.
+      // Reject markup, and leave the escaping of literal signs to the renderer.
+      if(r.source!=="vision" && typeof r.latex==="string" && r.latex.length<=2500 && r.latex.trim() &&
+          !/[\x00-\x08\x0e-\x1f\ufffd]|<\s*(?:[/!]|(?:script|style|img|svg|iframe|span|div|a|html|math|sub|sup)\b|[a-z]+\s+[a-z-]+=)/i.test(r.latex)) {
+        item.latex=r.latex.trim();
+        if(item.source==="vision")item.readingScore=r.score??0;
+        if(r.witness)item.witness=r.witness;
+      }
+      result.set(key,item);
+    }
+    return Array.from(result.values());
   }
 
   function clampEraseRect(rect, obstacles, width, height) {
@@ -826,15 +1129,15 @@ var FulltextEquations = (() => {
     // never the recognizer's text. Commit a whole chain or none of it.
     const regions=[...new Map((layout.equationRegions||layout.regions||[])
       .filter(q=>q.role==="formula" && q.rect?.length===4).map(q=>[q.rect.join(),q.rect])).values()];
-    function reassign(chain){
-      if(chain.length<3 || chain.length>8 || !chain.every(b=>eligible(b) && b.numberRect))return;
+    function reassign(chain,frames){
+      if(chain.length<(frames?2:3) || chain.length>8 || !chain.every(b=>eligible(b) && b.numberRect))return;
       const edge=chain[0].numberRect[2],tags=new Set(chain.flatMap(b=>b.numberLines||[]));
       const occupied=new Set(),plans=[];
       for(const band of chain){
         const [,top,r,bottom]=band.numberRect,em=band.size;
         if(Math.abs(r-edge)>em)return;
-        const candidates=regions.filter(([x,t,R,d])=>Math.abs(band.eqRect[0]-x)<em*3.5 &&
-          R<=r && t<=bottom && d>=top-em*.35 && R-x>3*em && d-t<6*em);
+        const candidates=(frames||regions).filter(([x,t,R,d])=>Math.abs(band.eqRect[0]-x)<em*(frames?1.5:3.5) &&
+          R<=(frames?band.numberRect[0]:r) && t<=bottom && d>=top-em*(frames?1:.35) && R-x>3*em && d-t<6*em);
         if(candidates.length!==1)return;
         const [rect]=candidates;
         const inside=([x,y,X,Y])=>(x+X)/2>=rect[0]-.5 && (x+X)/2<=rect[2]+.5 &&
@@ -861,8 +1164,13 @@ var FulltextEquations = (() => {
         if(!result || result.extra?.length || !displaySource(null,result.latex))return;
       }
       for(const [i,band] of chain.entries())Object.assign(band,plans[i]);
+      return true;
     }
-    if(regions.length>=3 && bands.length>=3){
+    // Separate Form XObjects often have precise, non-overlapping clip
+    // boxes, even when the tag sits below a long fraction. Reassign only
+    // if every line and both complete expressions can be accounted for.
+    const frames=layout.mathInk.frames;
+    if(regions.length>=3 && bands.length>=3 || frames?.length>=2 && bands.length>=2){
       const unseen=new Set(bands);
       for(const seed of unseen){
         const chain=[seed];
@@ -870,6 +1178,7 @@ var FulltextEquations = (() => {
         for(const a of chain)for(const b of unseen)if(intersects(a,b)){
           chain.push(b);unseen.delete(b);
         }
+        if(chain.length>=2 && frames?.length>=chain.length && reassign(chain,frames))continue;
         if(chain.length>=3)reassign(chain);
       }
     }
@@ -1071,6 +1380,245 @@ var FulltextEquations = (() => {
     }
   }
 
+  // A clipping frame painted by an equation editor is stronger evidence
+  // of ownership than inferred line spacing. Pair a single, disjoint
+  // frame with an actual margin label. A model box is never a substitute
+  // here. Do not claim a caption, table cell, or a paragraph as a formula.
+  function framedDisplays(bands,layout,blocked,obstacles,forbidden) {
+    const ir=globalThis.FulltextMathDocument,ink=layout.mathInk;
+    if(!ir || !ink?.frames?.length || !ink.print?.length || ink.overflow || ink.printOverflow ||
+       ink.frames.length>256 || typeof FulltextPrintedMath==="undefined")return;
+    const {width,height,lines}=layout;
+    if(!lines?.length||!(width>0&&height>0))return;
+    const labels=lines.filter(l=>validBox(l.rect)&&!l.rotation&&!l.ocr&&!blocked.has(l) &&
+      l.glyphBoxes?.length&&l.size>=4&&l.size<=24&&l.rect[0]>.35*width&&
+      (l.rect[2]<.55*width||l.rect[0]>.78*width)&&l.rect[2]-l.rect[0]<l.size*6.5 &&
+      ir.label(l.text,true) && !/^\[\s*\d{4}\s*\]$/.test(l.text));
+    if(!labels.length||labels.length>100)return;
+    const groups=new Map();
+    for(const f of ink.frames) {
+      if(!validBox(f)||f[0]<0||f[1]<0||f[2]>width||f[3]>height||f[3]-f[1]>104)continue;
+      const candidates=labels.filter(({rect:r,size:d,text})=>f[2]-f[0]>d*2 && f[3]-f[1]>.67*d &&
+        f[2]<=r[0]+.2*d && r[1]<=f[3]+d*1.12 && r[3]>=f[3]-.66*d &&
+        r[3]>f[1]+.3*d && (r[0]-f[0]<width*.52 || /^\([A-Z]/.test(ir.tag(text))))
+        .sort((a,b)=>a.rect[0]-b.rect[0]);
+      if(!candidates.length || candidates[1]?.rect[0]-candidates[0].rect[0]<width*.18)continue;
+      const tag=candidates[0];
+      if(bands.some(b=>b.numberLines?.includes(tag)&&b.physicalLatex))continue;
+      const own=lines.filter(q=>q.rect && q!==tag && q.rect[0]>=f[0]-1.25 &&
+        q.rect[2]<=f[2]+1.25 && (q.rect[1]+q.rect[3])*.5>=f[1]-.4 &&
+        (q.rect[1]+q.rect[3])*.5<=f[3]+.4);
+      if(!own.length || own.some(q=>blocked.has(q)||q.ocr||q.rotation||
+         !q.glyphBoxes?.length||q.ruledCell||ir.tag(q.text) && labels.includes(q)))continue;
+      const all=new Set([...own,tag]);
+      const eqRect=unionRects([f,...own.map(q=>q.rect)]),fullRect=unionRects([eqRect,tag.rect]);
+      if(forbidden.some(q=>overlapArea(q.rect,fullRect)>.25)||
+         obstacles.some(r=>overlapArea(r,fullRect)>.25))continue;
+      const prior=bands.filter(b=>b.numberLines?.includes(tag)||
+        !b.number&&b.lines?.some(l=>own.includes(l)));
+      if(prior.some(b=>b.number&&b.physicalLatex||b.lines.some(l=>!all.has(l)&&
+        (b.physicalLatex||b.form?.math||!l.rect||overlapArea(l.rect,fullRect)>.1))))continue;
+      const around=[...obstacles,...bands.filter(b=>!prior.includes(b)).map(b=>b.fullRect)];
+      if(around.some(r=>overlapArea(r,fullRect)>.25))continue;
+      const foreign=lines.filter(q=>!all.has(q)&&q.rect&&overlapArea(q.rect,fullRect)>.1&&
+        q.glyphBoxes?.some(v=>v[0]?.trim?.() && overlapArea(v.slice(1),fullRect)>.1));
+      if(foreign.length)continue;
+      const eraseRect=clampEraseRect(fullRect,around,width,height);
+      const band={lines:own,number:tag.text.trim(),numberRect:tag.rect,numberLines:[tag],
+        alignLeft:true,size:tag.size,inkFrame:f,eqRect,nativeRect:eqRect,fullRect,eraseRect,box:eraseRect.slice()};
+      const view=FulltextPrintedMath.project(band,layout);
+      if(!view||view.extra.length)continue;
+      const latex=displaySource(null,view.latex);
+      if(!latex && !(view.mathDocument?.unresolved && view.body.some(q=>q.c==="=")))continue;
+      if(prior.some(b=>b.form?.math && b.form.latex!==latex))continue;
+      if(!groups.has(tag))groups.set(tag,[]);
+      groups.get(tag).push({band,prior,view,latex});
+    }
+    for(const group of groups.values()){
+      if(group.length!==1)continue;
+      const [{band,prior,view,latex}]=group;
+      if(prior.some(q=>!bands.includes(q)) || bands.some(q=>!prior.includes(q)&&
+        overlapArea(q.fullRect,band.fullRect)>.25))continue;
+      for(const q of prior)bands.splice(bands.indexOf(q),1);
+      band.impression=view;
+      if(latex)band.physicalLatex=latex;
+      else band.sourceIssue="unresolved-outline";
+      bands.push(band);
+    }
+  }
+
+  // A detached (n-1), (n-2) pair can look like subtraction or a citation
+  // range. Start with independently decoded displays, never a number seed.
+  // Re-project each enlarged box and require exactly the same expression
+  // and the same physical body before associating either number.
+  function multipartLabels(bands,layout,blocked,obstacles,forbidden,width,height) {
+    const ir=globalThis.FulltextMathDocument;
+    if(!ir || !bands.some(b=>!b.number && b.physicalLatex && b.impression))return;
+    const labels=(layout.lines||[]).filter(l=>!blocked.has(l) && !l.ocr && !l.rotation && !l.ruledCell &&
+      l.glyphBoxes?.length && l.text?.length<=9 && l.text.startsWith("(") && l.text.includes("-") &&
+      l.glyphBoxes.map(g=>g[0]).join("")===l.text && validBox(l.rect) &&
+      (l.rect[0]>width*.35 && l.rect[2]<width*.55 || l.rect[0]>width*.78));
+    if(labels.length<2 || labels.length>60)return;
+    const plans=[];
+    for(const l of labels) {
+      const [x,y,X,Y]=l.rect,d=l.size;
+      const row=bands.filter(b=>!b.number && b.physicalLatex && b.impression && !b.sourceIssue &&
+        !b.form && /[=≈≜≤≥∝]/u.test(b.physicalLatex) && Math.abs(b.size-d)<.23*d &&
+        x>b.fullRect[2]+d && x-b.fullRect[0]<width*.55 &&
+        Math.abs(b.fullRect[1]+b.fullRect[3]-y-Y)<d);
+      if(row.length!==1)continue;
+      const [b]=row,fullRect=unionRects([b.fullRect,l.rect]);
+      const others=[...obstacles,...bands.filter(o=>o!==b).map(o=>o.fullRect),...forbidden.map(r=>r.rect)];
+      if(others.some(r=>overlapArea(r,fullRect)>.1))continue;
+      const eraseRect=clampEraseRect(fullRect,others,width,height);
+      const test={...b,number:l.text,numberRect:l.rect,numberLines:[l],fullRect,eraseRect};
+      const view=FulltextPrintedMath.project(test,layout);
+      if(!view || view.extra.length || view.latex!==b.impression.latex ||
+          view.body.length!==b.impression.body.length ||
+          !view.body.every((g,i)=>["c","x","y","r","face","code"].every(k=>g[k]===b.impression.body[i][k])))continue;
+      test.impression=view;
+      test.box=unionRects([b.box,fullRect]);
+      plans.push({b,l,test});
+    }
+    for(const {b,l,test} of plans) {
+      if(plans.some(p=>p.b===b && p.l!==l))continue;
+      const [x,y,X]=l.rect,part=+l.text.slice(l.text.indexOf("-")+1,-1);
+      for(const p of plans) {
+        const q=p.l;
+        if(p.b===b || Math.abs(q.rect[2]-X)>.23*l.size || Math.abs(l.size-q.size)>.1*l.size ||
+           Math.abs(y-q.rect[1])>8*l.size || Math.abs(q.rect[0]-x)>l.size ||
+           (part-Number(q.text.slice(q.text.indexOf("-")+1,-1)))*(y-q.rect[1])<=0 ||
+           plans.some(a=>a.b===p.b && a.l!==q) || overlapArea(test.eraseRect,p.test.eraseRect)>.1)continue;
+        const evidence={sameColumn:true,neighbor:q.text};
+        if(ir.tag(l.text,evidence)!==l.text)continue;
+        Object.assign(b,test,{tagEvidence:evidence});
+        break;
+      }
+    }
+  }
+
+  // Only serial line numbers in the outer page gutters are excluded.
+  // An isolated integer at the left of a display may be an operand.
+  function marginalNumbers(lines,width) {
+    const out=[];
+    for(const side of [0,1]){
+      const column=lines.filter(l=>validBox(l.rect) && !l.ocr && !l.rotation &&
+        (side?l.rect[0]>width*.95:l.rect[2]<width*.05) && /^\d{1,4}$/.test(l.text))
+        .sort((a,b)=>a.rect[1]-b.rect[1]);
+      for(let i=0;i<column.length;) {
+        const a=column[i],d=a.size;
+        let j=i+1;
+        for(;j<column.length;j++) {
+          const l=column[j],delta=l.rect[1]-column[j-1].rect[1];
+          // A crop box can cut off the tens in one of the outer gutters.
+          // Count a masked leading digit only on the same numbering grid.
+          const step=column[i+1].rect[1]-a.rect[1];
+          const clipped=!side && l.rect[0]<d*.6 && a.rect[0]<d*.6 &&
+            Math.abs(delta-step)<.08*d && Number(l.text)%10===(Number(a.text)+j-i)%10;
+          if(Math.abs(l.rect[2]-a.rect[2])>.5*d || Math.abs(l.size-d)>.15*d ||
+            !clipped && Number(l.text)!==Number(a.text)+j-i || delta<.8*d || delta>2.5*d)break;
+        }
+        if(j-i>=6)out.push(...column.slice(i,j));
+        i=j;
+      }
+    }
+    return out;
+  }
+
+  // A single display can span several baselines and end with its
+  // parameter domain on a separate line. The detector is only a search
+  // window. Reunite fragments only around one physical tag, a leading
+  // equation and a lower continuation. Every slot must survive projection.
+  function stackedDisplays(bands,layout,regions,blocked,obstacles,forbidden,width,height) {
+    const ink=layout.mathInk;
+    if(!ink?.print?.length || !bands.some(b=>!b.number) || typeof FulltextPrintedMath==="undefined")return;
+    for(const reg of regions) {
+      const box=reg.rect;
+      if(!(reg.score>=.58) || box[3]-box[1]>108)continue;
+      const parts=bands.filter(b=>overlapArea(b.fullRect,box)>.77*overlapArea(b.fullRect,b.fullRect));
+      const tagged=parts.filter(b=>b.numberRect);
+      if(parts.length<2 || parts.length>10 || tagged.length!==1 ||
+         parts.some(b=>!b.lines.length || b.form || b.bitmapRegion))continue;
+      const [last]=tagged,d=last.size;
+      if(!(d>0) || last.numberRect[1]-box[1]<d*3.5 ||
+         Math.abs(box[3]-last.numberRect[3])>d || Math.abs(box[2]-last.numberRect[2])>d)continue;
+      const base=parts.flatMap(b=>b.lines);
+      if(!base.some(l=>l.rect[1]<box[1]+1.8*d && /[=≈≡]/u.test(l.text)) ||
+         !base.some(l=>l.rect[1]>box[1]+2*d && /^\s*[+−×]/u.test(l.text)))continue;
+      const selected=layout.lines.filter(l=>!last.numberLines.includes(l) && validBox(l.rect) &&
+        overlapArea(l.rect,box)>.6*overlapArea(l.rect,l.rect));
+      if(!base.every(l=>selected.includes(l)) || selected.length>80 || selected.some(l=>{
+        if(!l.glyphBoxes?.length || l.rotation || l.ocr || l.identifier || l.ruledCell ||
+           /[A-Za-z]{4}/u.test(l.text.replace(/<\/?su[bp]>/g," ")) || layout.refLines?.includes(l))return true;
+        if(!blocked.has(l))return false;
+        // A repeated summation bound alone may look like a table cell.
+        // It must sit directly above or below a printed large operator.
+        const [x,y,X,Y]=l.rect;
+        return !l.tableCell || l.size>.8*d || X-x>d*2.5 ||
+          !/^(?:[A-Za-z]|[A-Za-z]=[0-9]{1,2})$/u.test(l.text) ||
+          layout.blocks?.some(b=>b.lines?.includes(l)) ||
+          !ink.print.some(([s,a,u,A])=>/^[∑∫]$/u.test(s) && Math.abs(x+X-a-A)<d &&
+             Math.abs((y+Y)/2-u)<1.8*d);
+      }))continue;
+      const eqRect=unionRects([box,...selected.map(l=>l.rect)]),fullRect=unionRects([eqRect,last.numberRect]);
+      const others=[...obstacles,...forbidden.map(f=>f.rect),...bands.filter(o=>!parts.includes(o)).map(o=>o.fullRect)];
+      if(others.some(o=>overlapArea(o,fullRect)>.1))continue;
+      const trial={...last,lines:selected,eqRect,nativeRect:eqRect,fullRect,
+        eraseRect:clampEraseRect(fullRect,others,width,height),stacked:true,fragmented:true};
+      const view=FulltextPrintedMath.project(trial,layout);
+      if(!view || view.extra.length || !view.body.some(g=>g.ext))continue;
+      Object.assign(last,trial);
+      for(const part of parts)if(part!==last)bands.splice(bands.indexOf(part),1);
+    }
+  }
+
+  // A row of adjacent fractions resembles a sparse grid. Confine the
+  // override to a tagged detector box with a complete physical parse,
+  // independent fraction bars and actual differential operators. Never
+  // cross a real table, a paragraph, another formula or a reference.
+  function printedFractionCells(band,bands,layout,regions,obstacles,forbidden,width,height) {
+    if(!band.numberRect || !band.lines.length || band.form || band.bitmapRegion ||
+       !band.eqRect || !band.eraseRect || !band.fragmented)return;
+    const d=band.size,r=band.eqRect;
+    let window=regions.find(q=>q.score>=.58 && q.rect.every((v,i)=>Math.abs(v-r[i])<=d))?.rect;
+    const continuation=regions.some(q=>q.score>=.38 && overlapArea(q.rect,r)>.55*overlapArea(r,r)) &&
+      band.lines.find(l=>/^\s*=\s*\S/.test(l.text));
+    if(continuation) {
+      // A derivation whose second row starts with '=' can have the whole
+      // first row classified as cells. Require two real aligned equals
+      // signs, a tagged continuation and separately decoded fractions.
+      const signs=layout.mathInk.print.filter(([s,x,y])=>s==="=" && Math.abs(x-continuation.rect[0])<.8*d &&
+        y>r[1]-5*d && y<r[3]);
+      const tail=signs.filter(g=>g[2]>=r[1] && Math.abs(g[2]-band.numberRect[3])<d*.55);
+      if(tail.length!==1)return;
+      const [lower]=tail,top=signs.filter(g=>lower[2]-g[2]>1.8*d && lower[2]-g[2]<4.8*d &&
+        Math.abs(g[1]-lower[1])<.6*d && Math.abs(g[4]-lower[4])<.15*d);
+      if(top.length!==1)return;
+      window=[Math.max(0,lower[1]-7*d),top[0][2]-2.25*d,band.numberRect[0]-.6*d,lower[2]+1.48*d];
+    }
+    if(!window)return;
+    const extra=layout.lines.filter(l=>l.tableCell && validBox(l.rect) &&
+      overlapArea(l.rect,continuation?window:r)>.68*overlapArea(l.rect,l.rect));
+    if(!extra.length || extra.length>40 ||
+       extra.some(l=>l.ocr || l.rotation || l.identifier || l.ruledCell || !l.glyphBoxes?.length ||
+          layout.refLines?.includes(l) || layout.blocks?.some(q=>q.lines?.includes(l)) ||
+          /[a-zA-Z]{4}/.test(l.text.replace(/<\/?su[bp]>/g," ")) ||
+          l.rect.some((v,i)=>(v-window[i])*(i<2?-1:1)>d)))return;
+    const eqRect=unionRects([r,...extra.map(l=>l.rect)]),fullRect=unionRects([eqRect,band.numberRect]);
+    const others=[...obstacles,...forbidden.map(q=>q.rect),...bands.filter(b=>b!==band).map(b=>b.fullRect)];
+    if(others.some(o=>overlapArea(o,fullRect)>.1))return;
+    const trial={...band,lines:[...band.lines,...extra],eqRect,nativeRect:eqRect,fullRect,
+       eraseRect:clampEraseRect(fullRect,others,width,height),fragmented:false};
+    const view=FulltextPrintedMath.project(trial,layout);
+    if(!view || view.extra.length || view.rules.length<2 || !displaySource(null,view.latex) ||
+       (view.latex.match(/\\frac\b/g)||[]).length<2)return;
+    if(continuation?(!view.latex.startsWith("\\begin{aligned}") || !view.latex.includes("\\\\=") ||
+        !view.body.some(g=>g.c==="∫") || !view.latex.includes("\\int")):
+        view.body.filter(g=>g.c==="∂").length<2)return;
+    Object.assign(band,trial);
+    return view;
+  }
+
   function extractDisplayEquations(layout) {
     const width = layout?.width || 612;
     const height = layout?.height || 792;
@@ -1082,10 +1630,12 @@ var FulltextEquations = (() => {
     // Keep running heads, tables and references out of both the seed
     // and the expansion pass. A short byline (initials and “et al.”)
     // otherwise invalidates the entire first equation of a page.
+    const isBlockedIdentifier = l => l.identifier && !l.inlineKept;
     for (const line of lines) {
-      if (line.identifier || line.tableCell) blockLines.add(line);
+      if (isBlockedIdentifier(line) || line.tableCell || line.nomenclatureDef) blockLines.add(line);
     }
     for (const line of layout.refLines || []) blockLines.add(line);
+    for (const line of marginalNumbers(lines,width)) blockLines.add(line);
     const obstacles = blocks.map(b => b.rect).filter(r => Array.isArray(r) && r.length === 4);
     // A reaction at the top of a column can be labelled as a header.
     // Override only a close, single-line box below the running head, and
@@ -1104,62 +1654,84 @@ var FulltextEquations = (() => {
       const view=FulltextPrintedMath.project(band,layout);
       return !!(view && !view.extra.length && displaySource(null,view.latex));
     }
+    // On a final two-column page the layout detector can call a whole
+    // column "reference" while the bibliography starts in the other.
+    // Trust a measured display surrounded by verified body blocks only.
+    function bodyColumn(r) {
+      if(r.role!=="reference" || !r.rect || !layout.mathInk?.print?.length ||
+         (layout.refLines||[]).some(l=>overlapArea(l.rect,r.rect)>1))return false;
+      const body=blocks.filter(b=>b.rect && overlapArea(b.rect,r.rect)>.7*overlapArea(b.rect,b.rect) &&
+        /[a-z]{4}\s+[a-z]{3}/i.test(b.text || ""));
+      return body.length>=2 && regions.some(f=>f.role==="formula" && f.rect &&
+        overlapArea(f.rect,r.rect)>.75*overlapArea(f.rect,f.rect) &&
+        body.some(b=>b.rect[3]<=f.rect[1]+1) && body.some(b=>b.rect[1]>=f.rect[3]-1) &&
+        lines.some(l=>l.equation && !blockLines.has(l) && !l.ocr && l.glyphBoxes?.length &&
+          /[=≈≜⇌→]/.test(l.text) && overlapArea(l.rect,f.rect)>1));
+    }
+    const eqNums = FulltextText.displayTags(lines,width,l=>blockLines.has(l)).filter(q=>{
+      // A temperature such as (800 C) with a separately placed degree
+      // mark also matches a number followed by a panel letter. It is an
+      // operand when enclosed by a physical equation frame, not a tag.
+      if(!/^\(\d+\s+[A-Za-z]\)$/.test(q.text)||!layout.mathInk?.frames?.length)return true;
+      const [l,t,r,b]=q.rect;
+      return !layout.mathInk.frames.some(f=>f[0]<l-q.size&&f[2]>r+q.size&&f[1]<t&&f[3]>b&&
+        layout.mathInk.print?.some(([c,x,y,X])=>c==="°"&&x>=l&&X<=r&&y>=t-q.size&&y<=b));
+    });
+    function numberedFooter(r) {
+      // A tight equation near the bottom of a column is sometimes
+      // also labelled as a footer. Require an independent formula
+      // region, a real relation and a separate aligned equation number.
+      if(r.role!=="footer" || !r.rect || r.rect[1]<height*.78 || r.rect[3]>height*.985)return false;
+      const close=lines.filter(l=>l.rect && overlapArea(l.rect,r.rect)>1);
+      if(close.length!==1)return false;
+      const [l]=close;
+      const reaction=/[→⇌↔]/.test(l.text)&&/^[A-Za-z0-9()\s+=→⇌↔]+$/.test(FulltextText.plain(l.text))&&
+        /\b[A-Z][a-z]?\s*\([a-z]{1,3}\)/.test(l.text)&&/<sub>[a-z0-9]{1,3}<\/sub>/.test(l.text)&&
+        eqNums.some(q=>/^\(R-\d+\)$/.test(q.text)&&q.rect[0]>l.rect[2]+l.size&&
+          q.rect[0]-l.rect[0]<width*.52&&Math.abs(q.rect[3]-l.rect[3])<l.size*.5);
+      if(!l.equation || l.identifier || l.tableCell || l.ocr || !l.glyphBoxes?.length ||
+          blockLines.has(l) || !reaction&&!/[=≈≜≡]/.test(l.text) ||
+          !l.rect.every((v,i)=>Math.abs(v-r.rect[i])<l.size) ||
+          obstacles.some(o=>overlapArea(o,l.rect)>.25))return false;
+      if(reaction)return r.rect[3]<=height*.96;
+      if(!regions.some(f=>f.role==="formula" && f.rect &&
+          overlapArea(f.rect,l.rect)>.8*overlapArea(l.rect,l.rect)))return false;
+      const tags=eqNums.filter(q=>q.rect[0]>l.rect[2]+l.size && q.rect[0]-l.rect[0]<width*.52 &&
+          Math.abs(q.rect[3]-l.rect[3])<l.size*.7);
+      if(r.rect[3]<=height*.96)return !!tags.length;
+      // Deep in the footer, the classifier and OCR alone are insufficient.
+      // Require a single, physically decodable row and all of its tag slots.
+      if(tags.length!==1 || !layout.mathInk?.print?.length || typeof FulltextPrintedMath==="undefined")return false;
+      const [q]=tags,fullRect=unionRects([l.rect,q.rect]);
+      if(q.lines.some(t=>t.ocr || t.rotation || !t.glyphBoxes?.length))return false;
+      const view=FulltextPrintedMath.project({number:q.text,numberRect:q.rect,numberLines:q.lines,
+        lines:[l],eqRect:l.rect,fullRect,size:l.size,eraseRect:clampEraseRect(fullRect,obstacles,width,height)},layout);
+      return !!(view && !view.extra.length && displaySource(null,view.latex));
+    }
     const forbiddenRegions = regions.filter(r =>
       /^(?:image|chart|picture|figure|table|caption|reference|header|footer|page_number)$/i.test(r?.role || "") &&
-      !reactionHeader(r));
-    const ppFormulas = regions.filter(r => r?.role === "formula" && typeof r.latex === "string" && r.latex.trim());
+      !reactionHeader(r) && !bodyColumn(r) && !numberedFooter(r));
+    const proposals=modelRegions(regions,width,height,layout.visionRegions);
+    const ppFormulas=proposals.filter(r=>r.latex || r.source!=="vision" && r.score>=.58 && layout.mathInk?.print?.length);
+    // Use the local detector even if the formula decoder supplied no LaTeX.
+    // Preserve a line rejected by the paragraph pass unless its complete
+    // expression and its physical overlap agree with that proposal.
+    const proposed=new Map();
+    for (const reg of proposals) {
+      if (!reg.latex && !(reg.score>=.58))continue;
+      for (const l of alignRegionLines(reg,lines)) {
+        if (blockLines.has(l) || !FulltextText.compactDisplay?.(l.text,true))continue;
+        const prior=proposed.get(l);
+        if (!prior || (prior.source==="vision")===(reg.source==="vision") && reg.score>prior.score ||
+            prior.source!=="vision" && reg.source==="vision")proposed.set(l,reg);
+      }
+    }
 
     const plain = l => typeof FulltextText?.plain === "function"
       ? FulltextText.plain(l.text || "").trim()
       : String(l.text || "").replace(/<[^>]+>/g, "").trim();
 
-    // [123] in the references column of a data table is not a math tag.
-    const eqNumRE = /^\(\d+[a-z]?\)$/i;
-    const eqNums = [];
-    const numUsed = new Set();
-
-    for (const line of lines) {
-      if (blockLines.has(line)) continue;
-      if (eqNumRE.test(plain(line))) {
-        eqNums.push({ rect: line.rect, size: line.size || 9, text: plain(line), lines: [line] });
-        numUsed.add(line);
-      }
-    }
-    // Recover split "(", "1", ")" or "( )" + "1" fragments
-    function assembleClusterText(cluster) {
-      if (cluster.every(l => Array.isArray(l.glyphBoxes) && l.glyphBoxes.length)) {
-        const glyphs = cluster.flatMap(l => l.glyphBoxes)
-          .filter(g => String(g[0] ?? "").trim())
-          .sort((a, b) => ((a[1] + a[3]) - (b[1] + b[3])) / 2);
-        const byGlyph = glyphs.map(g => String(g[0]).trim()).join("");
-        if (eqNumRE.test(byGlyph)) return byGlyph;
-      }
-      const ordered = [...cluster].sort((a, b) => a.rect[0] - b.rect[0]);
-      const joined = ordered.map(plain).join("").replace(/\s+/g, "");
-      if (eqNumRE.test(joined)) return joined;
-      if (cluster.length === 2) {
-        const p0 = plain(ordered[0]).replace(/\s+/g, ""), p1 = plain(ordered[1]).replace(/\s+/g, "");
-        if (p0 === "()" && /^\d+[a-z]?$/i.test(p1) &&
-            ordered[1].rect[0] >= ordered[0].rect[0] && ordered[1].rect[2] <= ordered[0].rect[2]) {
-          return `(${p1})`;
-        }
-      }
-      return "";
-    }
-    for (const first of lines) {
-      if (blockLines.has(first) || numUsed.has(first) || first.rect[0] <= width * 0.35 || first.rect[2] - first.rect[0] > (first.size || 9) * 3) continue;
-      const cluster = lines.filter(l => !blockLines.has(l) && !numUsed.has(l) && l.rect[0] > width * 0.35 &&
-        l.rect[2] - l.rect[0] <= (first.size || 9) * 3 && Math.abs(l.rect[1] - first.rect[1]) <= (first.size || 9) * 0.5 &&
-        Math.abs(l.rect[0] - first.rect[0]) <= (first.size || 9) * 4);
-      if (cluster.length >= 2 && cluster.length <= 4) {
-        const joined = assembleClusterText(cluster);
-        if (eqNumRE.test(joined)) {
-          const ordered = [...cluster].sort((a, b) => a.rect[0] - b.rect[0]);
-          ordered.forEach(l => numUsed.add(l));
-          eqNums.push({ rect: unionRects(ordered.map(l => l.rect)), size: first.size || 9, text: joined, lines: ordered });
-        }
-      }
-    }
+    const numUsed = new Set(eqNums.flatMap(n=>n.lines));
 
     const bands = [];
     const consumedLines = new Set(numUsed);
@@ -1180,7 +1752,22 @@ var FulltextEquations = (() => {
           }
         }
       }
-      return unionRects(rects);
+      const base = unionRects(rects);
+      if (layout.mathInk?.marks?.length && bandLines.length) {
+        const em = Math.max(...bandLines.map(l => l.size || 8));
+        for (const [mc, ml, mt, mr, mb] of layout.mathInk.marks) {
+          if (!mc || /^[?]|^(?:frac|bar|cap|up)$/.test(mc) || mr <= ml || mb <= mt) continue;
+          if (mt >= base[1] - 2.2 && mb <= base[3] + 2.2 &&
+              ml >= base[0] - em * 0.95 && mr <= base[2] + em * 0.6 &&
+              !obstacles.some(o => overlapArea(o, [ml, mt, mr, mb]) > 0.05) &&
+              !lines.some(l => !bandLines.includes(l) && (consumedLines.has(l) || blockLines.has(l)) &&
+                overlapArea(l.rect, [ml, mt, mr, mb]) > 0.1)) {
+            rects.push([ml, mt, mr, mb]);
+          }
+        }
+        return unionRects(rects);
+      }
+      return base;
     }
 
     function expandHorizontalBox(baseBox, allObstacles, width, height) {
@@ -1277,6 +1864,14 @@ var FulltextEquations = (() => {
            l.rect[1]>eqNum.rect[3]+eqNum.size*.6 && /^where\b/i.test(plain(l)))){
           bandLines=bandLines.filter(l=>l.rect[1]<=eqNum.rect[3]+eqNum.size*.6);
         }
+        if (bandLines.some(l => l.rect[1] < eqNum.rect[3] - eqNum.size * 0.15)) {
+          for (const o of obstacles) {
+            if (o[0] >= colLeft && o[2] < eqNum.rect[0] && o[1] >= eqNum.rect[3] - 0.8) {
+              bandLines = bandLines.filter(l => !(l.rect[1] > eqNum.rect[3] + 0.4 &&
+                l.rect[1] >= o[1] - eqNum.size * 0.45 && l.rect[1] < o[3] + eqNum.size * 0.45));
+            }
+          }
+        }
         bandLines.forEach(l => consumedLines.add(l));
         const eqRect = bandInkRect(bandLines);
         const sortedRow = bandLines.slice().sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]);
@@ -1316,7 +1911,7 @@ var FulltextEquations = (() => {
     const mathRelRE = /[=≈≃≠≤≥∝→⇌↔∑∫∏√]/u;
     const eqSignRE = /(?<![inmkjt])=/;
     const standalone = lines.filter(l => {
-      if (consumedLines.has(l) || blockLines.has(l) || !l.equation) return false;
+      if (consumedLines.has(l) || blockLines.has(l) || !l.equation && !proposed.has(l)) return false;
       if (l.rect[1] < height * 0.06 || l.rect[3] > height * 0.94) return false;
       if (obstacles.some(o => overlapArea(o, l.rect) > 1)) return false;
       if (forbiddenRegions.some(r => overlapArea(r.rect, l.rect) > 0.3 * (l.rect[2] - l.rect[0]) * (l.rect[3] - l.rect[1]))) return false;
@@ -1407,7 +2002,8 @@ var FulltextEquations = (() => {
         }
       }
       const combined = c.lines.map(plain).join(" ");
-      if (!mathRelRE.test(combined)) continue;
+      if (!mathRelRE.test(combined) &&
+          !(c.lines.length===1 && (proposed.has(c.lines[0]) || FulltextText.compactDisplay?.(c.lines[0].text)))) continue;
       if ((combined.match(/[A-Za-z]{4,}/g) || []).length >= 5 &&
           !c.lines.some(l=>FulltextText.isChemicalReaction?.(l.text))) continue;
       const cRect = bandInkRect(c.lines);
@@ -1436,11 +2032,35 @@ var FulltextEquations = (() => {
       });
     }
 
-    // Source 3: Attach the local formula LaTeX or create band if not overlapping prose
+    for (const band of bands) {
+      const region=band.lines.length===1 && proposed.get(band.lines[0]);
+      if (!region)continue;
+      band.modelDetected=true;
+      if(region.source==="vision")band.modelSource="vision";
+      if (Number.isFinite(region.score))band.modelScore=region.score;
+    }
+
+    // Source 3: Attach local LaTeX. Keep native geometry for compact
+    // expressions. Detector boxes can include surrounding prose.
     // The model may group multiple independent displays under a single
     // array. Resolve against the original bounds, before hints expand any
     // regions. A combined hint belongs to neither individual equation.
     const nativeBands = bands.filter(b=>b.lines.length).map(b=>({band:b,rect:b.eqRect}));
+    const readings=new Map();
+    const readingScore=r=>r.readingScore??r.score??0;
+    // Location and transcription are independent. A higher-scoring outline
+    // may be wider than the local OCR box. Losing the latter would suppress
+    // evidence of a missing minus or exponent. Rank only after checking that
+    // no adjacent row, caption or table contributes to this reading.
+    function oneRow(band,reg,area) {
+      const [line]=band.lines;
+      return band.lines.length===1 && alignRegionLines(reg,band.lines).length===1 &&
+        overlapArea(line.rect,reg.rect)>=.35*area &&
+        !lines.some(l=>l!==line && !band.numberLines?.includes(l) && validBox(l.rect) &&
+          overlapArea(l.rect,reg.rect)>.5) &&
+        !obstacles.some(o=>overlapArea(o,reg.rect)>.5) &&
+        !forbiddenRegions.some(q=>validBox(q.rect)&&overlapArea(q.rect,reg.rect)>.5);
+    }
     for (const reg of ppFormulas) {
       const rArea = Math.max(1, (reg.rect[2] - reg.rect[0]) * (reg.rect[3] - reg.rect[1]));
       const hits=nativeBands.filter(({rect:r})=>overlapArea(r,reg.rect)>
@@ -1451,7 +2071,37 @@ var FulltextEquations = (() => {
         (sameColumnLane(b.fullRect, reg.rect) && yOverlapRatio(b.fullRect, reg.rect) > 0.5 &&
          reg.rect[2] <= b.fullRect[2] + 12));
       if (match) {
-        if (!match.ppLatex || reg.latex.length > match.ppLatex.length) match.ppLatex = reg.latex;
+        if (!reg.latex) {
+          // If decoding failed, test the proposed wider window against
+          // *all* printed slots. Accept it only when the extra indices
+          // can be assigned to a verified expression and no other block.
+          if (!match.numberRect || match.modelDetected || !match.lines.length ||
+              typeof FulltextPrintedMath==="undefined" ||
+              overlapArea(match.eqRect,reg.rect)<.85*overlapArea(match.eqRect,match.eqRect) ||
+              !reg.rect.every((v,i)=>Math.abs(v-match.eqRect[i])<=1.4*match.size))continue;
+          const eqRect=unionRects([match.eqRect,reg.rect]);
+          const fullRect=unionRects([eqRect,match.fullRect]);
+          const around=[...obstacles,...bands.filter(b=>b!==match).map(b=>b.fullRect)];
+          if(around.some(o=>overlapArea(o,fullRect)>.25) ||
+              forbiddenRegions.some(o=>overlapArea(o.rect,fullRect)>.25))continue;
+          const eraseRect=clampEraseRect(fullRect,around,width,height);
+          const view=FulltextPrintedMath.project({...match,eqRect,fullRect,eraseRect},layout);
+          if(view?.extra?.length && displaySource(null,view.latex))
+            Object.assign(match,{eqRect,fullRect,modelScore:reg.score});
+          continue;
+        }
+        if(match.modelDetected) {
+          const prior=readings.get(match);
+          if(hits.length===1 && oneRow(match,reg,rArea)) {
+            if(prior && readingScore(prior)>=readingScore(reg))continue;
+            readings.set(match,reg);
+          }else if(prior || match.modelSource==="vision" || proposed.get(match.lines[0])!==reg)continue;
+        }
+        if (match.modelDetected || !match.ppLatex || reg.latex.length > match.ppLatex.length) {
+          match.ppLatex=reg.latex;
+          if (Number.isFinite(reg.score) && match.modelSource!=="vision")match.modelScore=reg.score;
+        }
+        if (match.modelDetected)continue;
         // A recognition model may include the preceding "equations [..]"
         // or spill into a neighbouring display. Keep native coordinates
         // independent of this hint, especially for radical boundaries.
@@ -1461,7 +2111,8 @@ var FulltextEquations = (() => {
           match.eqRect = unionRects([match.eqRect, reg.rect]);
           match.fullRect = unionRects([match.fullRect, reg.rect]);
         } else match.mixedHint=true;
-      } else if (!obstacles.some(o => overlapArea(o, reg.rect) > rArea * 0.25)) {
+      } else if (reg.latex && !obstacles.some(o=>overlapArea(o,reg.rect)>.5) &&
+                 !lines.some(l=>!l.ocr && validBox(l.rect) && overlapArea(l.rect,reg.rect)>.5)) {
         const box = clampEraseRect(reg.rect, obstacles, width, height);
         bands.push({
           number: "",
@@ -1471,7 +2122,9 @@ var FulltextEquations = (() => {
           box,
           size: Math.min(12, Math.max(8, (reg.rect[3] - reg.rect[1]) * 0.6)),
           lines: [],
-          ppLatex: reg.latex
+          ppLatex: reg.latex,modelDetected:true,
+          ...(Number.isFinite(reg.score)?{modelScore:reg.score}:{}),
+          ...(layout.scanned ? {scanned:true} : {}),witness:reg.witness
         });
       }
     }
@@ -1517,7 +2170,7 @@ var FulltextEquations = (() => {
     }
     bands.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
     const filteredBands = bands.filter(band => !forbiddenRegions.some(r => overlapArea(band.fullRect, r.rect) > 0) &&
-      !band.lines.some(l => l.tableCell || l.identifier || layout.refLines?.includes(l)));
+      !band.lines.some(l => l.tableCell || isBlockedIdentifier(l) || layout.refLines?.includes(l)));
     // In a reaction, the operator font, element symbols and ion charges
     // can be three unrelated text objects. Keep the entire row together
     // for native replay. Never translate a detached operator cluster as
@@ -1528,7 +2181,7 @@ var FulltextEquations = (() => {
       for(let pass=0;pass<2;pass++){
         const [l,t,r,b]=band.eqRect,em=band.size||9;
         const extra=lines.filter(line=>{
-          if(assigned.has(line) || blockLines.has(line) || line.identifier || line.ocr || line.tableCell ||
+          if(assigned.has(line) || blockLines.has(line) || isBlockedIdentifier(line) || line.ocr || line.tableCell ||
              line.rotation || layout.refLines?.includes(line) || !line.glyphBoxes?.length)return false;
           const [x,y,X,Y]=line.rect;
           const wrapped=band.numberRect && Y<=band.numberRect[1]+em*.15 &&
@@ -1603,7 +2256,7 @@ var FulltextEquations = (() => {
         if(obstacles.some(r=>overlapArea(r,fullRect)>.25) ||
            forbiddenRegions.some(r=>overlapArea(r.rect,fullRect)>.25))continue;
         const own=lines.filter(l=>l.rect && !l.ocr && !blockLines.has(l) && l.glyphBoxes?.length &&
-          !l.rotation && !l.identifier && !l.tableCell && !layout.refLines?.includes(l) &&
+          !l.rotation && !isBlockedIdentifier(l) && !l.tableCell && !layout.refLines?.includes(l) &&
           !band.numberLines?.includes(l) && inFrame(l,form.rect));
         if(!own.length)continue;
         plans.set(band,{fullRect,form,lines:own,size:form.em,fragmented:false,eqRect:form.rect,nativeRect:form.rect});
@@ -1623,6 +2276,7 @@ var FulltextEquations = (() => {
       for(const [band,p] of plans)Object.assign(band,p);
     }
     resolveOverlaps(filteredBands,layout,blockLines,obstacles,forbiddenRegions,width,height);
+    stackedDisplays(filteredBands,layout,proposals,blockLines,obstacles,forbiddenRegions,width,height);
     for (const band of filteredBands) {
       const others = [...obstacles, ...filteredBands.filter(o => o !== band).map(o => o.fullRect)];
       // A typeset equation may contain paths outside the text bounding
@@ -1642,10 +2296,18 @@ var FulltextEquations = (() => {
       // a formula, a separate symbol or a neighbouring line to reprint
       // only the part found on the left of the tag.
       const owned=new Set([...band.lines,...(band.numberLines||[])]);
-      if(lines.some(line=>!owned.has(line) && !line.ocr && line.glyphBoxes?.length &&
+      const foreign=lines.filter(line=>!owned.has(line) && !line.ocr && line.glyphBoxes?.length &&
           line.rect && overlapArea(line.rect,band.eraseRect)>2 &&
-          line.glyphBoxes.some(g=>g[0]?.trim?.() && overlapArea(g.slice(1),band.eraseRect)>1))){
-        band.fragmented=true;
+          line.glyphBoxes.some(g=>g[0]?.trim?.() && overlapArea(g.slice(1),band.eraseRect)>1));
+      if(foreign.length){
+        // Sometimes just the optional padding touches the next row. Trim
+        // that padding only if all owned ink and every number still fit.
+        const q=clampEraseRect(band.fullRect,[...others,...foreign.map(l=>l.rect)],width,height);
+        if(q.every((v,i)=>i<2 ? v<=band.fullRect[i] : v>=band.fullRect[i]) &&
+            !foreign.some(l=>overlapArea(l.rect,q)>.1)) {
+          band.eraseRect=q;
+          others.push(...foreign.map(l=>l.rect));
+        } else band.fragmented=true;
       }
       const baseBox = band.number
         ? [Math.min(band.eqRect[0], band.fullRect[0]) - 6, band.fullRect[1] - 2,
@@ -1653,9 +2315,11 @@ var FulltextEquations = (() => {
         : (band.lines.length
             ? [band.fullRect[0] - 8, band.fullRect[1] - 2, band.fullRect[2] + 8, band.fullRect[3] + 2]
             : band.fullRect);
-      band.box = band.lines.length
-        ? expandHorizontalBox(baseBox, others, width, height)
-        : clampEraseRect(baseBox, others, width, height);
+      band.box = (!band.number && band.lines.length && band.lines.every(l => l.inlineKept))
+        ? band.eraseRect.slice()
+        : band.lines.length
+          ? expandHorizontalBox(baseBox, others, width, height)
+          : clampEraseRect(baseBox, others, width, height);
       // Keep adjacent, left-aligned displays on the same margin even if
       // their expression trees come from different recognizers.
       band.alignLeft=!!band.numberRect && filteredBands.some(other=>other!==band && other.numberRect &&
@@ -1669,8 +2333,17 @@ var FulltextEquations = (() => {
     }
     if (layout.mathInk?.faces?.length && typeof FulltextPrintedMath !== "undefined") {
       for (const band of filteredBands) {
-        const impression=FulltextPrintedMath.project(band,layout);
+        if(FulltextPrintedMath.crossingDelimiter?.(band,layout.mathInk)) {
+          band.sourceIssue="boundary-ink";
+          continue;
+        }
+        const impression=FulltextPrintedMath.project(band,layout) ||
+          printedFractionCells(band,filteredBands,layout,proposals,obstacles,forbiddenRegions,width,height);
         if (!impression) continue;
+        if(impression.selectionOnly && !displaySource(band.form,impression.latex)){
+          band.sourceIssue="boundary-ink";
+          continue;
+        }
         if (impression.extra.length) band.lines.push(...impression.extra);
         if(!band.numberRect && impression.rect!==band.fullRect){
           band.eqRect=band.nativeRect=band.fullRect=impression.rect;
@@ -1678,8 +2351,17 @@ var FulltextEquations = (() => {
         }
         band.impression=impression;
         band.physicalLatex=displaySource(band.form,impression.latex);
+        if(!band.physicalLatex && impression.verbatim) {
+          const literal=validateLatex(impression.verbatim.latex);
+          if(literal){
+            band.sourceIssue=impression.verbatim.reason;
+            band.physicalLatex=literal;
+          }
+        }
       }
+      framedDisplays(filteredBands,layout,blockLines,obstacles,forbiddenRegions);
       inlineDefinitions(filteredBands,layout,blockLines,obstacles,forbiddenRegions,width,height);
+      multipartLabels(filteredBands,layout,blockLines,obstacles,forbiddenRegions,width,height);
     }
     return filteredBands;
   }
@@ -1695,10 +2377,16 @@ var FulltextEquations = (() => {
   ]);
 
   function convertTextRunToLatex(rawHtml) {
-    let s = String(rawHtml || "").trim().replace(/[\u0305\u00af\u203e¯]+/gu, "");
+    let s = String(rawHtml || "");
+    s = (FulltextText.explicitIndices?.(s) ?? s).trim().replace(/[\u0305\u00af\u203e¯]+/gu, "");
+    const ir=globalThis.FulltextMathDocument;
+    if(ir && /<su[bp]>/i.test(s)) {
+      s=ir.notation(s.replace(/<\/?su[bp]>/gi,q=>q.toLowerCase()));
+      if(!s)return "";
+    }
     s = s.replace(/<sub>([\s\S]*?)<\/sub>/gi, (_, inner) => `_{${inner.trim()}}`);
     s = s.replace(/<sup>([\s\S]*?)<\/sup>/gi, (_, inner) => `^{${inner.trim()}}`);
-    s = s.replace(/<[^>]+>/g, "");
+    s = s.replace(/<\/?su[bp]>/gi, "");
     s = s.replace(/([α-ωΑ-ΩA-Za-z])"/gu, "$1''");
     let out = "";
     for (const ch of s) {
@@ -1743,10 +2431,10 @@ var FulltextEquations = (() => {
     for (let idx = 0; idx < dedup.length; idx++) {
       const g = dedup[idx];
       const prev = dedup[idx - 1];
-      const isSmall = g.lineSize < baseSize * 0.82 || g.h < baseSize * 0.72;
-      const dy = g.y1 - refBottom;
-      const tag = isSmall && Math.abs(dy) >= baseSize * 0.12 && !/^[′″‴'()[\]]$/.test(g.c)
-        ? (dy > 0 ? "sub" : "sup") : "";
+      const ratio=g.lineSize/baseSize,offset=(g.y1-refBottom)/baseSize,edgeHeight=g.h/baseSize;
+      const tag=/^['()[\]]$/.test(g.c) ? "" :
+        (globalThis.FulltextScience?.script({c:g.c,ratio,offset,edgeHeight})??
+        FulltextText.scriptKind(g.c,ratio,offset,edgeHeight));
       if (tag !== curTag) {
         if (curTag) html += `</${curTag}>`;
         if (prev && !tag && g.x0 - prev.x1 > baseSize * 0.24) html += " ";
@@ -1762,6 +2450,7 @@ var FulltextEquations = (() => {
   }
 
   function reconstructLatexFromLines(eq) {
+    const ir=globalThis.FulltextMathDocument;
     const rawLines = (eq?.lines || []).slice();
     if (!rawLines.length) return "";
     const isPureOverbar = l => /^[\u0305\u00af\u203e¯\s]+$/u.test(
@@ -1772,6 +2461,11 @@ var FulltextEquations = (() => {
     const rules = rawLines.flatMap(l => l.ruleRects || []);
     const used = new Set();
     const pieces = [];
+    function quotient(x,num,den,source) {
+      const part=ir?.fraction(ir.fragment(num,source),ir.fragment(den,source),
+        {source,confidence:source==="rule"?.93:.72});
+      pieces.push({x,part,tex:part?ir.emit(part):"\\frac{"+num+"}{"+den+"}"});
+    }
 
     // Detect fraction bars from ruleRects and group numerator (above) / denominator (below)
     for (const rule of rules) {
@@ -1787,7 +2481,7 @@ var FulltextEquations = (() => {
         dens.forEach(l => used.add(l));
         const numTex = interleaveRowLinesToLatex(nums);
         const denTex = interleaveRowLinesToLatex(dens);
-        pieces.push({ x: rl, tex: `\\frac{${numTex}}{${denTex}}` });
+        quotient(rl,numTex,denTex,"rule");
       }
     }
 
@@ -1807,7 +2501,7 @@ var FulltextEquations = (() => {
         const numTex = convertTextRunToLatex(top.text);
         const denTex = convertTextRunToLatex(bot.text);
         if (numTex && denTex) {
-          pieces.push({ x: Math.min(top.rect[0], bot.rect[0]), tex: `\\frac{${numTex}}{${denTex}}` });
+          quotient(Math.min(top.rect[0],bot.rect[0]),numTex,denTex,"baseline");
         }
       }
     }
@@ -1832,6 +2526,11 @@ var FulltextEquations = (() => {
       if (tex) pieces.push({ x: r.x, tex });
     }
     pieces.sort((a, b) => a.x - b.x);
+    if(ir&&eq.mathDocument) {
+      const tree=ir.sequence(pieces.map(p=>p.part||ir.latex(p.tex,{source:"native",symbols:latexSymbols})));
+      eq.mathDocument.structure??=tree;
+      if(tree.unresolved&&pieces.some(p=>p.part?.unresolved))return "";
+    }
     return pieces.map(p => p.tex).join(" ").replace(/\s+/g, " ").trim();
   }
 
@@ -1952,8 +2651,14 @@ var FulltextEquations = (() => {
       for(const line of band.lines)covered.add(line);
       const ok=written.has(band.lines);
       if(!band.number && !band.lines.length && !band.ppLatex)continue;
+      // Report the final outcome. A rejected first reading must not flag
+      // an independent, verified replacement which made it into the PDF.
+      const reasons=ok ? [] : [...new Set((band.rejections||[]).map(q=>q.reason))];
+      if(band.sourceIssue)reasons.push(band.sourceIssue);
+      if(!ok && !reasons.length && band.latex)reasons.push("placement");
       checks.push({ok,position:position(band.fullRect),label:band.number||"",
-        printed:ok ? band.physicalLatex || "" : ""});
+        printed:ok ? band.physicalLatex || band.latex || "" : "",
+        ...(reasons.length ? {review:true,reasons} : {})});
     }
     const occupied=new Set([...(layout.refLines||[]),...(layout.blocks||[]).flatMap(b=>b.lines||[])]);
     const regions=layout.equationRegions||layout.regions||[];
@@ -1972,35 +2677,56 @@ var FulltextEquations = (() => {
     const enabled = state?.enabled ?? (Zotero.Prefs.get("bilingualPDF.latexEquations") !== false);
     if (!layout || !enabled) return [];
     const bands = extractDisplayEquations(layout);
+    const ir=globalThis.FulltextMathDocument;
+    if(ir)for(const band of bands) {
+      const doc=ir.display(band);
+      if(band.physicalLatex) {
+        const root=ir.latex(band.physicalLatex,{source:"print",symbols:latexSymbols});
+        ir.offer(doc,root,{confidence:band.sourceIssue?.7:.97});
+        if(band.form?.mathDocument)ir.offer(doc,band.form.mathDocument,{confidence:.93});
+      }
+    }
     // Native glyphs remain searchable on a fallback, without reprinting
     // a partial OCR string. Only the current layout owns these records.
     layout.displayBands = bands;
     layout.displayLines = new Set(bands.flatMap(e=>[...e.lines,...(e.numberLines||[])]));
-    const equations = bands.filter(eq=>eq.physicalLatex ||
-      (!eq.bitmapRegion && !eq.fragmented && (!eq.mixedHint || eq.form?.math) && !partialDisplay(eq,layout)));
+    const equations = bands.filter(eq=>{
+      if(eq.sourceIssue&&!eq.physicalLatex)return false;
+      if(eq.physicalLatex)return true;
+      const canIsolate=eq.lines.length===1 && eq.lines[0].glyphBoxes?.length &&
+        FulltextText.compactDisplay?.(eq.lines[0].text,eq.modelDetected);
+      const reason=eq.bitmapRegion ? "no-reading" : eq.stacked ? "complex" : eq.fragmented ? "foreign-ink" :
+        (eq.scanned || !eq.lines.length) && !confirmedScan(eq.ppLatex,eq.witness) ? "no-witness" :
+        eq.mixedHint && !eq.form?.math && !canIsolate ? "mixed-region" : displayRisk(eq,layout);
+      if(reason)eq.rejections=[{route:"region",reason}];
+      return !reason;
+    });
     if (!equations.length) return [];
 
     // Tier 1: Local formula LaTeX (validated & cross-checked against native glyphs)
     for (const eq of equations) {
       if(eq.physicalLatex) {
         eq.latex=eq.physicalLatex;
+        eq.route=eq.sourceIssue ? "verbatim" : "printed";
         continue;
       }
       if(eq.form) {
         // A complete local tree has coordinates for every index, bar
         // and outline. Never let a partially decoded form overwrite it.
         const verified=eq.form.math && validateLatex(eq.form.latex);
-        if(verified)eq.latex=verified;
+        if(verified){
+          if(ir)ir.offer(eq.mathDocument,eq.form.mathDocument||
+            ir.latex(verified,{source:"geometry",symbols:latexSymbols}),{confidence:.93});
+          eq.latex=verified;eq.route="geometry";
+        }
+        else eq.rejections=[{route:"geometry",reason:"complex"}];
         continue;
       }
-      if (eq.ppLatex) {
-        const valid = reconcileWithNative(eq.ppLatex, eq);
-        if (valid) eq.latex = valid;
-      }
+      if (eq.ppLatex && !eq.mixedHint) consider(eq,eq.ppLatex,"local");
     }
 
     // Tier 2: DeepSeek Files API when available and equations still lack LaTeX
-    const missing = equations.filter(eq => !eq.form && !eq.latex);
+    const missing = equations.filter(eq => !eq.form && !eq.scanned && !eq.mixedHint && eq.lines.length && !eq.latex);
     if (missing.length && pagePdfBytes && state?.cloud === true && !state.filesApiUnsupported) {
       const cfg = state.filesConfig;
       if (cfg) {
@@ -2008,16 +2734,23 @@ var FulltextEquations = (() => {
           job.check();
           const rawBytes = typeof pagePdfBytes === "function" ? await pagePdfBytes() : pagePdfBytes;
           const items = rawBytes ? await recognizeWithFilesAPI(rawBytes, pageNum, equations, cfg, job) : [];
-          const normNum = s => String(s || "").replace(/[\s()[\]]/g, "").toLowerCase();
+          const normNum = s => {
+            if(!s&&s!==0)return "";
+            const raw=String(s).normalize("NFKC").trim();
+            if(!raw)return "";
+            if(!ir)return raw.replace(/[\s()[\]]/g,"").replace(/^Eq\.?/i,"").toLowerCase();
+            const tag=ir.tag(raw)||ir.tag("("+raw+")");
+            return tag?tag.slice(1,-1).replace(/^Eq\.?/i,"").toLowerCase():null;
+          };
           const unused = items.slice();
           // Pass 1: exact normalized number match
           for (const eq of missing) {
             if (!eq.number) continue;
             const n = normNum(eq.number);
-            const idx = unused.findIndex(it => normNum(it.number) === n);
+            if(!n)continue;
+            const idx = unused.findIndex(it => normNum(it?.number) === n);
             if (idx >= 0) {
-              const valid = reconcileWithNative(unused[idx].latex, eq);
-              if (valid) eq.latex = valid;
+              consider(eq,unused[idx].latex,"cloud");
               unused.splice(idx, 1);
             }
           }
@@ -2025,23 +2758,11 @@ var FulltextEquations = (() => {
           for (const eq of missing) {
             if (eq.latex || !unused.length) continue;
             const idx = unused.findIndex(it =>
-              (!eq.number && !normNum(it?.number)) ||
-              (!normNum(it?.number) && missing.filter(m => !m.latex).length === unused.length));
+              it && normNum(it.number)==="" &&
+              (!eq.number || missing.filter(m=>!m.latex).length===unused.length));
             if (idx >= 0) {
-              const valid = reconcileWithNative(unused[idx]?.latex, eq);
-              if (valid) eq.latex = valid;
+              consider(eq,unused[idx]?.latex,"cloud");
               unused.splice(idx, 1);
-            }
-          }
-          // Pass 3: Zero silent drops if two tightly stacked unnumbered equations landed in one tall band
-          if (bands.length === 1 && !equations[0].lines.length && !equations[0].number &&
-              (equations[0].fullRect[3] - equations[0].fullRect[1]) >= 34 && items.length >= 2) {
-            const validStack = items
-              .map(it => ({ number: it?.number || "", latex: validateLatex(it?.latex) }))
-              .filter(it => it.latex);
-            if (validStack.length >= 2) {
-              equations[0].stackedLatex = validStack;
-              equations[0].latex = validStack[0].latex;
             }
           }
         } catch (err) {
@@ -2057,27 +2778,30 @@ var FulltextEquations = (() => {
     for (const eq of equations) {
       if (!eq.latex && !eq.form) {
         const reconstructed = reconstructLatexFromLines(eq);
-        let valid = reconcileWithNative(reconstructed, eq);
-        if (valid && eq.ppLatex) {
-          if ((/\\sqrt\b/.test(eq.ppLatex) && !/\\sqrt\b/.test(valid)) ||
-              (/\\(?:c|d|t)?frac\b/.test(eq.ppLatex) && !/\\frac\b/.test(valid)) ||
-              (new Set(eq.ppLatex.match(greekMacroRE) || []).size -
-               (valid.match(greekMacroRE) ? new Set(valid.match(greekMacroRE)).size : 0) >= 2)) {
-            valid = null;
-          }
+        if (!eq.mixedHint && eq.ppLatex &&
+            ((/\\sqrt\b/.test(eq.ppLatex) && !/\\sqrt\b/.test(reconstructed)) ||
+             (/\\(?:c|d|t)?frac\b/.test(eq.ppLatex) && !/\\frac\b/.test(reconstructed)) ||
+             new Set(eq.ppLatex.match(greekMacroRE)||[]).size-new Set(reconstructed.match(greekMacroRE)||[]).size>=2)) {
+          (eq.rejections??=[]).push({route:"native",reason:"structure-conflict"});
+          continue;
         }
-        if (valid) eq.latex = valid;
+        consider(eq,reconstructed,"native");
       }
     }
 
     return equations
-      .filter(eq => eq.latex)
-      .map(eq => ({ ...eq, html: eq.form?.math ?
+      // An incomplete source has no HTML fallback. Only prepareDisplays
+      // may replay its exact glyphs. On failure keep the original layer.
+      .filter(eq => eq.latex && !eq.sourceIssue)
+      .map(eq => {
+        const output={ ...eq, html: eq.form?.math ?
         '<div class="eq-box eq-native'+(eq.form.em && eq.numberRect[1]>=eq.eqRect[3] &&
           eq.eqRect[2]>eq.numberRect[0]-eq.size?' eq-below':'')+'"><span class="eq-body">'+eq.form.math+
         '</span><span class="eq-num">'+escapeHTML(eq.number)+'</span></div>' :
-        renderEquationHTML(eq.latex, eq.number, eq.stackedLatex)
-          .replace('class="eq-box"',eq.alignLeft?'class="eq-box eq-left"':'class="eq-box"') }));
+        alignScripts(renderEquationHTML(eq.latex, eq.number, eq.stackedLatex),eq)
+          .replace('class="eq-box"',eq.alignLeft?'class="eq-box eq-left"':'class="eq-box"') };
+        return ir?ir.bind(output,eq.mathDocument):output;
+      });
   }
 
   return {
@@ -2085,6 +2809,6 @@ var FulltextEquations = (() => {
     checkDisplays,
     mathCSS,
     renderLatexExpr,
-    _test: { extractDisplayEquations, resolveOverlaps, reconstructLatexFromLines, validateLatex, displaySource, reconcileWithNative, partialDisplay, renderLatexExpr, renderEquationHTML }
+    _test: { extractDisplayEquations, resolveOverlaps, reconstructLatexFromLines, validateLatex, displaySource, reconcileWithNative, assessCandidate, partialDisplay, alignRegionLines, modelRegions, renderLatexExpr, renderEquationHTML }
   };
 })();

@@ -15,6 +15,7 @@ import build
 from tools import release
 
 OUTPUTS = {"Dual", "Mono", "Spread", "ColumnMono", "ColumnDual", "ColumnSpread"}
+CONVERSIONS = {"RestoredDual", "RestoredColumnDual", "RoundTripColumnSpread"}
 MATRIX = {(v, lang) for v in ("10", "11") for lang in ("zh-CN", "en-US")}
 
 
@@ -69,7 +70,8 @@ def desktop(folder, xpi_sha):
     require(data.get("setup", {}).get("passed") is True, "Quick setup was not verified")
     require(data["searchMatches"] == [1, 1, 1] and data["convertedSplit"] == 1, "Search or conversion failed")
     require(set(data["outputs"]) == OUTPUTS, "Missing output format")
-    for kind, digest in data["outputs"].items():
+    require(set(data.get("conversions", {})) == CONVERSIONS, "Missing reverse conversion or round trip")
+    for kind, digest in {**data["outputs"], **data["conversions"]}.items():
         f = folder/(kind+".pdf")
         require(not f.is_symlink() and release.digest(f) == digest, "Changed output for " + kind)
     meter = data["meter"]
@@ -79,7 +81,8 @@ def desktop(folder, xpi_sha):
         require(data["recognition"].startswith("ONNX CPU " + release.KIT_VERSION + " "),
                 "Unexpected recognition kit")
     return {"zotero":data["zotero"], "locale":data["locale"], "platform":data["platform"],
-            "formats":len(data["outputs"]), "kitTest":bool(data.get("recognition"))}
+            "formats":len(data["outputs"]), "conversions":len(data["conversions"]),
+            "kitTest":bool(data.get("recognition"))}
 
 
 def verify_matrix(rows):

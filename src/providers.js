@@ -29,6 +29,26 @@ var FulltextProviders = (() => {
   // In-memory identity only. A retry must not reuse another profile's
   // translations, even if the selected provider name has not changed.
   const profiles = new Map();
+  // Capture only the routing choice while queued. Image-only jobs must
+  // not open a login store. A changed endpoint, editing model or upload
+  // setting must never become a different destination for a queued PDF.
+  const revisions=new Map();
+  function changed(name){
+    revisions.set(name,(revisions.get(name)||0)+1);
+    invalidate(name);
+  }
+  function selection(){
+    const state=()=>{
+      const name=get("provider"),editor=get("proofMode");
+      return [name,revisions.get(name),editor,revisions.get(editor),
+        get("allowFormulaUpload")===true,get("latexEquations")!==false];
+    };
+    const initial=state();
+    return {inactive:!Object.hasOwn(catalog,initial[0]),check(){
+      if(state().some((v,i)=>v!==initial[i]))
+        throw new Error("等待期间翻译服务设置已改变，请重新开始翻译。");
+    }};
+  }
   function generation(name, settings) {
     const stamp = JSON.stringify(settings);
     const prev = profiles.get(name);
@@ -84,7 +104,10 @@ var FulltextProviders = (() => {
     const spec = profile(name);
     const value = await saved(name);
     return { ...spec, url: value.url, from: value.from, to: value.to, modelValue: value.model,
-      regionValue: value.region, hasKey: !!value.key };
+      regionValue: value.region, hasKey: !!value.key,
+      visual: FulltextVision.supported(name),
+      detection: FulltextVision.permitted(name,value) ? "vision":"local",
+      visionModel: value.visionModel||"" };
   }
   function checkConfig(name, value) {
     const spec = profile(name);
@@ -111,6 +134,15 @@ var FulltextProviders = (() => {
     const value = { url: fields.url.trim(), key: fields.clearKey ? "" : fields.key.trim() || old.key,
       model: fields.model.trim(), region: fields.region.trim(), from: fields.from.trim() || "auto",
       to: fields.to.trim() };
+    // Consent belongs to this exact saved profile. The optional visual
+    // model runs on the same address with the same key. Earlier profiles,
+    // editor-only saves and missing form fields never opt in.
+    if(fields.detection==="vision" && FulltextVision.supported(name)){
+      const model=String(fields.visionModel||"").trim();
+      if(model.length>256||/[\u0000-\u001f]/u.test(model))throw new Error("请填写有效的视觉模型名称。");
+      value.detection="vision";
+      if(model)value.visionModel=model;
+    }
     // Never forward a saved key to a different host on an endpoint edit.
     if (old.key && !fields.clearKey && !fields.key.trim() && old.url !== value.url) {
       const URL = Zotero.getMainWindow().URL;
@@ -125,14 +157,14 @@ var FulltextProviders = (() => {
     return mutate(async () => {
       if (!select && name === get("provider")) throw new Error("请使用“保存并使用”更新当前主服务。");
       const old = await login(name);
-      const value = draft(name, snapshot, unpack(name, old));
+      const value = draft(name, select?snapshot:{...snapshot,detection:"local"}, unpack(name, old));
       const entry = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
       entry.init(host, null, realm(name), name, JSON.stringify(value), "", "");
       const store = Services.logins;
       if (!old) await store.addLoginAsync(entry);
       else if (typeof store.modifyLoginAsync === "function") await store.modifyLoginAsync(old, entry);
       else store.modifyLogin(old, entry);
-      invalidate(name);
+      changed(name);
       if (select) set("provider", name);
     });
   }
@@ -144,7 +176,7 @@ var FulltextProviders = (() => {
         if (typeof store.removeLoginAsync === "function") await store.removeLoginAsync(old);
         else store.removeLogin(old);
       }
-      invalidate(name);
+      changed(name);
       if (name === get("provider")) set("provider", "unconfigured");
     });
   }
@@ -320,12 +352,21 @@ var FulltextProviders = (() => {
             if (tags.some(t=>/^(?:429|529|rate_limit(?:_exceeded|ed|_error)?|too_many_requests)$/i.test(t)) ||
                 /too many requests|rate[ _-]?limit|请求过于频繁|请求频率过高/i.test(detail)) return fail(429);
             if(tags.some(t=>/^(?:503|overloaded_error|server_overloaded|engine_overloaded)$/i.test(t))) return fail(503);
+            // Some gateways send a valid-looking prefix with an explicit
+            // length stop. Do not cache it or accept it as a review.
+            if (body?.messages && (json?.choices?.[0]?.finish_reason === "length" ||
+                json?.done_reason === "length" || json?.done === false)) {
+              return resolve({ status: "truncated" });
+            }
             const result = json && parse(json);
             if (typeof result === "string" && result.trim()) {
               accepted = true;
               return resolve({ status: "success", result });
             }
             const code = Number(json?.code || json?.error?.code);
+            // A transport can end with HTTP 200 and no usable body. Treat
+            // silence like a lost request, preserving explicit error codes.
+            if (!code && !json?.error && (json == null || typeof result === "string" && !result.trim())) return fail(0);
             resolve({ status: code || 422, result: "无效的译文格式" });
           } catch { resolve({ status: 422 }); }
           finally { finish?.(accepted,event); }
@@ -348,6 +389,24 @@ var FulltextProviders = (() => {
   function directBatch(name, config, items, register, context, meter, kind) {
     try { return sendRequest(buildBatch(name, config, items, context), register, meter, kind); }
     catch { return Promise.resolve({ status: 400 }); }
+  }
+  function visionClient(name,config,meter){
+    if(!FulltextVision.permitted(name,config))return null;
+    return (image,probe,register)=>{
+      const headers={"Content-Type":"application/json"};
+      if(config.key)headers.Authorization="Bearer "+config.key;
+      const body=FulltextVision.payload(name,config,image,probe);
+      const parse=json=>name==="ollama"?json.message?.content:json.choices?.[0]?.message?.content;
+      return sendRequest({url:config.url,method:"POST",body,headers,parse},
+        register,meter,probe?"test":"vision");
+    };
+  }
+  async function testVision(fields){
+    const name=fields.provider;
+    const client=visionClient(name,draft(name,fields,await saved(name)));
+    if(!client)return "所选服务不支持视觉定位。";
+    const reason=await FulltextVision.probe(client);
+    return FulltextVision.testResult(reason,globalThis.FulltextLocale?.en);
   }
   async function connect(itemID, fields, meter) {
     const name = fields?.provider || get("provider");
@@ -374,9 +433,9 @@ var FulltextProviders = (() => {
     Object.assign(options, { service: "builtin-" + name, langfrom: config.from, langto: config.to });
     const formulaFiles = allowFiles ? filesConfig(config, disableThinking) : null;
     return {
-      options, formulaFiles,
+      options, formulaFiles, vision: fields ? null : visionClient(name,config,meter),
       api: {
-        profile: fields ? null : generation(name, [config.model, config.from, config.to, proof, glossary, disableThinking, llmBatch]),
+        profile: fields ? null : generation(name, [config.model, config.from, config.to, proof, glossary, disableThinking, llmBatch,config.detection,config.visionModel]),
         translate: (text, opts, register) => direct(name, config, text, register, llmContext(opts), meter,
           fields ? "test" : opts?.reviewRequest ? "review" : opts?.retryAttempt ? "retry" : "translation"),
         ...(llmBatch ? {
@@ -466,6 +525,6 @@ var FulltextProviders = (() => {
     }
     return result.result.trim() === sample ? "接口返回了原文，请核对语言和额度。" : "测试成功，收到译文。";
   }
-  return { connect, serviceLabel, parseGlossary, proofSettings, ui: { options, preview, save, saveEditor, editorLabel, forget, test },
+  return { connect, selection, serviceLabel, parseGlossary, proofSettings, ui: { options, preview, save, saveEditor, editorLabel, forget, test, testVision },
     _test: { build, buildBatch, buildReview, parseGlossary, parseBatchResponse, checkConfig, direct, directBatch } };
 })();

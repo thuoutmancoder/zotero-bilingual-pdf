@@ -11,7 +11,7 @@ function env() {
     Zotero:{getMainWindow:()=>({URL}), Prefs:{get:key=>prefs.get(key),set:(k,v)=>prefs.set(k,v)},Promise:{delay}},
     pref:(k,v)=>prefs.set(k.slice("extensions.zotero.".length),v)
   });
-  for(const f of ["prefs","fonts","text","reading","flow","layout","scheduler","integrity","translation","providers","links","equations","output"])vm.runInContext(src(f),context);
+  for(const f of ["science","math-document","scientific-spans","paragraphs","line-breaker","vision","prefs","fonts","text","reading","flow","layout","scheduler","integrity","translation","providers","links","equations","output"])vm.runInContext(src(f),context);
   return context;
 }
 const {FulltextText:T,FulltextFlow:F,PDFLayout:L}=env();
@@ -74,6 +74,76 @@ const mathFace="JHJHBC+OnemtmiguAAAA";
 const mathChar=(c,x,y=100,size=8,w=4)=>({c,fontSize:size,baseline:y,rotation:0,
   rect:[x,y-size*.22,x+w,y+size*.75]});
 const mathLines=chars=>L._test.linesForPage(chars,[1,0,0,-1,0,200],1);
+test("an oversized quote from a symbol font stays on the original heading background",()=>{
+  function header(change={},s="RESULTS"){
+    const square={...mathChar("’",10,110,10,10.5),fontName:"ABCDEF+AdvEls-ent3",spaceAfter:true,...change};
+    const letters=[...s].map((c,i)=>({...mathChar(c,22+i*6,110,10,6),fontName:"ABCDEF+AdvMyrsemi_B"}));
+    const [l]=mathLines([square,...letters]);
+    return l;
+  }
+  const title=header();
+  assert.equal(title.text,"RESULTS");
+  assert.equal(title.rect[0],22);
+  assert.equal(title.glyphBoxes[0][0],"R");
+  assert.equal(title.printBold,true);
+  for(const tag of [{fontName:"MinionPro"},{c:"′"},{c:"©"},{rect:[10,108,13,118]},
+      {rect:[10,108,21.8,118]},{fontName:"ABCDEF+AdvMyrsemi_B"}]){
+    assert.equal(header(tag).glyphBoxes[0][1],10);
+  }
+  assert.equal(header({},"The sample").glyphBoxes[0][1],10);
+});
+test("publisher spaces and Euclid variables are decoded only on the matching face",()=>{
+  const decode=(font,c)=>L._test.legacyGlyph({fontName:"MNOPQR+"+font,c,u:c}).c;
+  for(const [font,g,want]of [
+    ["EuclidSymbol-Italic","m","μ"],["EuclidSymbol-Italic","e","ε"],
+    ["EuclidSymbol","¢","′"],["EuclidSymbol","\uf0b2","″"],
+    ["AdvTT123abcde+f0","\uf0a0"," "],["EuclidSymbol","\uf0b1","±"]
+  ]){
+    assert.equal(decode(font,g),want);assert.equal(decode("Minion-Italic",g),g);
+  }
+});
+test("a dropped Pi glyph attaches as an index to the touching larger Greek letter only",()=>{
+  for(const [c,x,y,ok] of [["δ",12,100,true],["s",12,100,false],["δ",10,100,false],["δ",12,96,false]]){
+    const base={...mathChar(c,x,y,10),spaceAfter:true,lineBreakAfter:true};
+    const map=new Map();
+    L._test.insertGreek([base],new Map(),new Map(),map,{start:[16,98.5],end:[21,98.5],fontName:"MathematicalPi-One",operator:"μ",em:7.5});
+    assert.equal(map.has(0),ok,c);
+    if(ok){
+      assert.equal(base.lineBreakAfter,false);
+      assert.equal(map.get(0).lineBreakAfter,true);
+      assert.equal(mathLines([{...mathChar("t",4,100,10)},mathChar("a",8,100,10),base,map.get(0)])[0].text,"taδ<sub>μ</sub>");
+    }
+  }
+  assert.equal(T.maskFormulas("The peak decreased by√(ε′μ′) times.").input,"The peak decreased by ⟦ZFM0⟧ times.");
+});
+test("an interleaved operator pass, variables and indices form one masked inline relation",()=>{
+  const sym=(c,x,y=100,em=8)=>({...mathChar(c,x,y,em),mathFont:true});
+  const sample=()=>[mathChar("o",0),{...mathChar("f",4),spaceAfter:true},
+    sym("=",20),sym("μ",25),sym("″",29),sym("(",33),sym("μ",37),sym("′",41),sym(")",45),
+    {...sym("−",49,102.5,5.6),lineBreakAfter:true},mathChar("C",10),mathChar("0",14,98.8,5.6),
+    mathChar("2",53,102.5,5.6),mathChar("i",59),mathChar("s",63)];
+  const lines=mathLines(L._test.inlineFragments(sample()));
+  assert.equal(lines.length,1);assert.match(lines[0].text,/C<sub>0<\/sub>\s*=\s*μ″\(μ′\)<sup>−2<\/sup> is$/u);
+  assert.equal(T.maskFormulas(lines[0].text).input,"of ⟦ZFM0⟧ is");
+  for(const change of [a=>a[11].baseline=83,a=>a[13].rect[0]=52,a=>a[4].rotation=90]){
+    const a=sample();change(a);
+    assert.deepEqual([...L._test.inlineFragments(a)],a);
+  }
+});
+test("inline vector roots use the actual roof, preserve absolute values and retain the following prose",()=>{
+  const root=[14,97,51,109];
+  const sample=()=>[mathChar("a",0,100,10),mathChar("n",4,100,10),mathChar("d",8,100,10),
+    ...[["∣",21],["ε",25],["∣",32],["∣",36],["μ",40],["∣",47]].map(([c,x])=>({...mathChar(c,x,100,10),mathFont:c!=="∣"})),
+    mathChar("r",29,98.5,7,3),mathChar("r",44,97.5,7,3),mathChar("o",54,100,10),mathChar("f",58,100,10)];
+  const rows=mathLines(L._test.inlineFragments(sample(),[root]));
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].text,"and √(|ε<sub>r</sub>||μ<sub>r</sub>|) of");
+  assert.equal(T.maskFormulas(rows[0].text).input,"and ⟦ZFM0⟧ of");
+  assert.equal(rows[0].ruleRects.length,1);
+  for(const a of [sample().slice(3),sample().slice(0,-2),sample().filter(g=>g.rect[0]!==47)]){
+    assert.ok(!L._test.inlineFragments(a,[root]).some(g=>g.rule));
+  }
+});
 test("a small bitmap digit at the end of Fe(CO) is a subscript and belongs to the translated row",()=>{
   const before=Array.from("Fe(CO)",(c,i)=>mathChar(c,38+4*i,100,10));
   const digit={c:"5",rect:[62.3,98.25,65.4,103]};
@@ -81,6 +151,22 @@ test("a small bitmap digit at the end of Fe(CO) is a subscript and belongs to th
   assert.equal(lines.length,1);
   assert.equal(lines[0].text,"Fe(CO)<sub>5</sub>");
   assert.equal(lines[0].bitmapRects.length,1);
+});
+test("image-only display OCR needs independent agreement before a source formula can be erased",async()=>{
+  const E=env().FulltextEquations;
+  let uploads=0;
+  async function run(latex,witness){
+    const page={scanned:true,width:600,height:800,lines:[],blocks:[],
+      regions:[{role:"formula",rect:[120,185,275,203],latex,witness}]};
+    const result=await E.recognizePage(page,()=>{uploads++;},1,{check(){}},{enabled:true,cloud:true,filesConfig:{}});
+    assert.equal(page.displayBands.length,1);
+    return result;
+  }
+  assert.equal((await run("x=a+b","x = a + b")).length,1);
+  for(const [s,v] of [["x=a+b","x = a - b"],["x+y=NiO","x+y=NIO"],["x=a+b",undefined],
+    ["x=10^5","x=105"],["x=10.6","x=106"],["E=mc^2","E=mc2"],["x=Cu","x=Ca"]])
+    assert.equal((await run(s,v)).length,0,s);
+  assert.equal(uploads,0);
 });
 test("Overlay defaults to local LaTeX recognition with PP-StructureV3, offline fractions, glyph guard, and two-column isolation", async()=>{
   const c=env(), E=c.FulltextEquations;
@@ -230,7 +316,11 @@ test("Duplicated batch IDs, null IDs, implausible label translations and swapped
     translate:async text=>{singles.push(text);return {status:"success",result:"单独复核"}}
   },{service:"mock",langto:"zh-CN"},["Complete result.","Repeated label","Journal name","Measurements confirm the result [23]."],1,1,{check(){},report(){}});
   assert.equal(res[0],"有效结果");
-  assert.equal(singles.length,3);
+  // Three ordinary single requests plus one marker-protected retry
+  // for the citation still absent from the first single response.
+  assert.deepEqual(singles.filter(t=>!t.includes("⟦")).sort(),
+    ["Journal name","Measurements confirm the result [23].","Repeated label"]);
+  assert.deepEqual(singles.filter(t=>t.includes("⟦")),["Measurements confirm the result ⟦ZFM0⟧."]);
   assert.ok(res.slice(1).every(t=>t==="单独复核"));
 });
 test("MathTime control names are font specific and a recovered base precedes its prime",()=>{
@@ -386,7 +476,12 @@ test("protect signed losses, chemical ratios, citations and publisher dates with
   assert.equal(T.label("Received 10 July 2013","zh-CN"),"收稿 2013年7月10日");
   assert.equal(T.label("Accepted specimens","zh-CN"),undefined);
   assert.equal(T.maskFormulas("少见<sup>25</sup>").input,"少见⟦ZFM0⟧");
-  assert.match(T.html("少见<sup>25</sup>"),/formula-wrap[^>]+>(?:<span[^>]*>)?见(?:<\/span>)?<sup/);
+  assert.match(T.html("少见<sup>25</sup>"),/formula-wrap[^>]+>(?:<span[^>]*>)?少见(?:<\/span>)?<sup/);
+  const cited="较长正文。少见<sup>25</sup>，继续阅读";
+  const parts=Array.from(T.presentation(cited));
+  const visible=p=>p.pieces.map(item=>item.text).join("");
+  assert.deepEqual(parts.filter(p=>p.math).map(visible),["少见25"]);
+  assert.equal(parts.map(visible).join(""),T.plain(cited));
   assert.ok(T.formulaParts("样品 Fe/G 中").some(p=>p.math&&p.text==="Fe/G"));
 });
 test("a methods paragraph continues in the same reduced font across adjacent pages only",()=>{
@@ -402,6 +497,55 @@ test("a methods paragraph continues in the same reduced font across adjacent pag
   assert.equal(run({...b,text:"Figure 6 | Sample comparison."}).seams.length,0);
   assert.equal(run(b,{...a,text:a.text+"."}).seams.length,0);
   assert.equal(F.plan([page(body,a),page(),page(b)]).seams.length,0);
+});
+function creditSample() {
+  const block=(text,x,y,h=15)=>({text,size:7,rect:[x,y,x+250,y+h],bold:false,italic:false,
+    lines:[{rect:[x,y,x+250,y+7]},{rect:[x,y+h-7,x+250,y+h]}]});
+  const title={...block("Author contributions",302,717,11),bold:true,rect:[302,717,412,728]};
+  const before=block("A.B. designed the experiment and wrote the report. R.S., J.K.",302,730);
+  const after=block("and N.P. analyzed the measurements. All authors approved the final manuscript.",41,51,24);
+  const page=(blocks,refs=[])=>({texts:blocks.map(b=>b.text),layout:{width:595,height:780,blocks,refLines:refs}});
+  const leftRefs=[{rect:[41,737,290,745]}];
+  return {page,title,before,after,leftRefs};
+}
+test("an initials list in a small contribution section after references shares one translation",async()=>{
+  const {page,title,before,after,leftRefs}=creditSample();
+  const plan=F.plan([page([title,before],leftRefs),page([after])]);
+  assert.equal(plan.seams.length,1);
+  assert.equal(plan.seams[0].kind,"page");
+  assert.equal(plan.groups.at(-1).text,before.text+" "+after.text);
+  const first="A.B.设计实验并撰写报告。",second="R.S.、J.K.和N.P.分析了测量结果。全部作者认可了最终稿。";
+  const tr=F.translator(plan,async texts=>texts.map(t=>t===title.text?"作者贡献":first+second),()=>true);
+  const rows=await Promise.all([1,0].map(i=>tr(i,{check(){}})));
+  assert.equal(rows[1][1],first);
+  assert.equal(rows[0][0],second);
+});
+test("credit lists can wrap to the next column with spaced and hyphenated initials",()=>{
+  const {page,title,before,after}=creditSample();
+  const shift=b=>({...b,rect:b.rect.map((n,i)=>i%2?n:n-261),
+    lines:b.lines.map(l=>({rect:l.rect.map((n,i)=>i%2?n:n-261)}))});
+  const heading=shift({...title,text:"CRediT authorship contribution statement"});
+  const left=shift({...before,text:"The notes were prepared by R. S., J.-K."});
+  const right={...after,text:"and N. P. checked the results.",rect:[302,51,552,75],
+    lines:[{rect:[302,51,552,58]},{rect:[302,68,379,75]}]};
+  const f=F.plan([page([heading,left,right])]);
+  assert.equal(f.seams[0]?.kind,"column");
+  assert.equal(f.groups.at(-1).text,left.text+" "+right.text);
+});
+test("initials never bypass a bibliography, title, unrelated paragraph or layout break",()=>{
+  const {page,title,before,after}=creditSample();
+  const run=(a,b,t=title,r=[])=>F.plan([page([t,a],r),page([b])]).seams.length;
+  assert.equal(run(before,after,{...title,text:"References"}),0);
+  assert.equal(run(before,after,{...title,text:"Correspondence"}),0);
+  assert.equal(run(before,after,title,[{rect:[303,737,550,745]}]),0);
+  assert.equal(run({...before,text:"The tests were performed in the U.S."},{...after,text:"and other regions used water."}),0);
+  assert.equal(run({...before,text:"The laboratories were located in Paris."},after),0);
+  assert.equal(run(before,{...after,bold:true}),0);
+  assert.equal(run(before,{...after,rect:[41,345,291,369]}),0);
+  assert.equal(run(before,{...after,size:10}),0);
+  assert.equal(run(before,{...after,lines:[{rect:[41,51,291,61],tableCell:true}]}),0);
+  assert.equal(F.plan([page([title,before]),page([]),page([after])]).seams.length,0);
+  assert.equal(F.plan([page([title,before]),page([{...title,text:"Notes"},after])]).seams.length,0);
 });
 test("if the unmasked retry also drops a sign, retain the original signed quantity",async()=>{
   const ctx=env(),sent=[];
@@ -861,6 +1005,24 @@ test("translation retries and strips hallucinated ZFM placeholders in both unmas
   assert.equal(out[0],"实验结果。");
   assert.ok(!/ZFM/i.test(out[1]),out[1]);
   assert.match(out[1],/ε′/);
+});
+test("an unmasked retry cannot absorb an isotope, change a ratio or lose the side of an exponent",async()=>{
+  const exact=(s,t)=>T.faithfulFallback([{text:s,math:true}],t);
+  for(const [formula,changed] of [
+    ["1∶3", "11∶3"],["8∶3∶100","8∶3∶1000"],["3∶1","3∶1∶2"],["57∶2","−57∶2"],
+    ["⁵⁷Fe","⁵⁶Fe"],["Fe(OH)₃","Fe(OH)₂"],["10⁻¹¹","10¹¹"],["z≤8","z<8"],
+    ["6 × 10<sup>−9</sup>","6 × 10<sub>−9</sub>"]]){
+    assert.ok(exact(formula,"数值取 "+formula+"。"));
+    assert.ok(!exact(formula,"数值取 "+changed+"。"),formula);
+  }
+  const pair=["ε′","ε′′"].map(text=>({math:true,text}));
+  assert.ok(T.faithfulFallback(pair,"ε′′与ε′。"));
+  assert.ok(!T.faithfulFallback(pair,"只有ε′′。"));
+  const api={translate:async text=>({status:"success",
+    result:text.includes("⟦ZFM")?"按比例混合。":text.includes("8∶3")?"按8∶3∶10混合。":"按比例混合"})};
+  const result=await env().FulltextTranslation.page(api,{service:"mock",langto:"zh-CN"},
+    ["The blend was prepared in the ratio 8∶3∶100."],1,1,{check(){},report(){}});
+  assert.match(result[0],/8∶3∶100/);
 });
 test("ASCII double-quote primes normalize to double-prime without touching Chinese quotes",()=>{
   assert.equal(T.cleanPunctuation('虚部ε"和μ"以及“μ”保持原样。'),'虚部ε″和μ″以及“μ”保持原样。');

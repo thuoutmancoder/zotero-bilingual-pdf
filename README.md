@@ -1,6 +1,6 @@
 # Zotero 双语全文翻译
 
-**[下载插件 3.0.1](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/zotero-bilingual-pdf-3.0.1.xpi)** · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.1)
+**[下载插件 4.0.5](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple 芯片 Mac 一体化包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
 
 [English](README.en.md) · [图文使用指南](docs/使用指南.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
 
@@ -16,11 +16,13 @@
 
 ## 第一次使用
 
-1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-3.0.1.xpi`。
+1. 打开 Zotero「工具 → 插件」的齿轮菜单，选择从文件安装，打开 `zotero-bilingual-pdf-4.0.5.xpi`。
 2. 进入「设置 → 双语全文翻译」。按三步向导选择服务、识别方式与输出。译入语言默认 `zh-CN`，可在服务配置中修改。
 3. 右键一篇有本地 PDF 的文献或原始 PDF 附件，选择「全文翻译 PDF」。也可以在内置阅读器的原文上右键操作。
 
-**从 2.8 系列升级**　用同一插件标识覆盖更新即可。ONNX CPU 2.8.0 无需重装。已保存服务的用户可点「快速设置」重开向导。已有双语附件在中英文界面下都能继续分栏和另存。
+**免费声明**　本插件与本地识别包永久免费（唯一官方仓库 `github.com/thuoutmancoder/zotero-bilingual-pdf`），未授权任何店铺售卖；如付费购得请立即退款。
+
+**从 2.8 / 3.0 系列升级**　用同一插件标识覆盖更新即可。ONNX CPU 2.8.0 无需重装。已保存服务的用户可点「快速设置」重开向导。已有双语附件在中英文界面下都能继续分栏和另存。
 
 ## 选哪种输出？
 
@@ -32,13 +34,20 @@
 | 同时保留纯译文和对照版 | 可勾选多种格式，复用同一次翻译 |
 | 已经有交替页附件 | 右键「按设置另存 PDF（无需翻译）」或「另存为左右并排 PDF」 |
 
+## 4.0.5 的变化
+
+3.0 发布时，测试夹里只有 24 篇论文。走到 4.0.5，我们在材料、热力学、表面能谱与机器学习三个文库的 **147 篇英文文献（1,401 页、742 处公式）** 上反复打磨，去较真那些“不影响认字，却会打断科研思路”的细节：不让 `Fe2p` 和 `图 4 b` 莫名倾斜，不让公式里的粗体矩阵和三段式大括号丢了分量，不让跨栏的最后半句、未闭合的仪器括号或宽表底下的一行表注落单。
+
+- **原稿级公式与科学符号还原**：印品公式按原稿字形精确保持粗细、斜体与多段拼接大括号；全面保护 XPS 能级（`Fe2p`、`Cr2p`、`Cu 2p₃/₂`）、离子电荷（`H⁺`、`Fe²⁺`）、直径符号 `φ`、羰基双键 `C=O` 与分图编号（`图 4 b`、`图 5 a、b`）的正体排版，修复 Springer / MathTime 旧字体的截断希腊字母与数学符号（如 `Δ`、`β`、`ε`）。
+- **跨栏、跨页与复杂版面连续性**：修复栏末 1–3 词句尾、跨页未闭合括号、图表周围跨页上标引文（如 `[22].`）及行内加粗仪器型号引起的异常断句，超链接随重排句尾同步定位；支持跨栏宽表/旋转表表注逐条提取换行、项目符号悬挂缩进，精准区分文末 `Disclaimer`（保留翻译）与 `Further reading` / 首页左下角单位脚注（保护不译）。
+- **新增可选「视觉模型辅助」与整页批量上下文翻译**：在默认纯本地版面识别之外，支持为带视觉能力的 OpenAI 兼容接口或本地 Ollama 开启页面缩略图辅助定位（异常自动回退本地识别）；支持整页上下文批量翻译、思考模式开关与自定义术语表。
+- **离线互转与 Apple 芯片 Mac 一体化测试包**：支持「左右并排」与「双语交替页」离线无损互转；新增 `zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz`（内含通用 XPI、原生 ARM64 ONNX CPU 2.8.0 识别运行库与离线自检脚本），解压即可在 macOS 14+ 上自检与启用。
+
 ## 3.0.1 的变化
 
 - 遇到限流时，同一服务的多篇论文一起等待，再逐步恢复请求。若中断提示可以复用译文，保持 Zotero 运行，在一小时内重新翻译同一原文附件。
 - 首页署名、联系信息和出版声明保留原有字体。参考文献后的作者简介按正文处理。
 - 改进了旧字体中的 °C、ε∞、μ′、μ″、反应箭头和公式编号识别，也修复了部分跨栏断句、上下标错位和 [19–23] 这类引文范围的跳转问题。
-
-**从 3.0.0 升级**　只需更新 XPI。已部署的 ONNX CPU 2.8.0 识别包可继续使用。旧附件不会自动变化，想应用修复时，请从原始 PDF 重新翻译。
 
 ## 3.0.0 的变化
 
@@ -66,7 +75,7 @@ Mac 包未经 Apple 开发者签名和公证。插件 XPI 为通用版。开发�
 
 ## 文档
 
-- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
+- [图文使用指南](docs/使用指南.md)涵盖服务配置、识别、公式、字体、六种输出格式、批量任务和常见故障。[离线 PDF 指南](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.zh-CN.pdf)可放入 Zotero 阅读。
 - [部署本地识别](local-ai/portable/使用说明.md)提供解压路径、平台选择和命令行自检方法。
 - [构建、发布与验收](docs/发布与验收.md)包含从源码构建 XPI、测试和发布清单。源码不含论文、翻译数据、用户配置和模型权重。
 - [问题处理与发版检查](docs/维护流程.md)说明如何复现反馈、检查旧版本兼容性和回退。

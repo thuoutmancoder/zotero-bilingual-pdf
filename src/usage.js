@@ -5,7 +5,7 @@
 // request bodies, credentials or endpoints belong in these records.
 var FulltextUsage = (() => {
   let serial = 0;
-  const groups = ["translation", "retry", "review", "formula", "test"];
+  const groups = ["translation", "retry", "review", "formula", "vision", "test"];
   const empty = () => ({requests:0, pending:0, failed:0, sent:0, received:0});
   const fresh = () => ({
     total:empty(), local:empty(), recent:[],

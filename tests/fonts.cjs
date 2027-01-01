@@ -10,7 +10,7 @@ const ctx = vm.createContext({
   pref(name, value) { config.set(name.slice("extensions.zotero.".length), value); },
   Zotero: { Prefs: { get: name => config.get(name) } }
 });
-for (const name of ["prefs", "fonts", "inline-math", "text", "output"]) vm.runInContext(src(name), ctx);
+for (const name of ["science","math-document","scientific-spans","prefs", "fonts", "inline-math", "text", "output"]) vm.runInContext(src(name), ctx);
 const { FulltextFonts: fonts, FulltextText: text, FulltextOutput: output } = ctx;
 
 test("default fonts, supported pairs and snapshots are independent of provider settings", () => {
@@ -38,8 +38,8 @@ test("Chinese, Latin, Greek, formula digits and variation selectors retain their
   assert.equal(text.normalize(formula), formula);
   assert.ok(!text.maskFormulas(formula).input.includes("font-family"));
   const html = text.html(formula);
-  assert.match(html, /<sub style="[^"]*vertical-align:-0.25em">s<\/sub>/);
-  assert.match(html, /<sup style="[^"]*vertical-align:0.38em">−1<\/sup>/);
+  assert.match(html, /<sub style="[^"]*vertical-align:-0.25em[^"]*">s<\/sub>/);
+  assert.match(html, /<sup style="[^"]*vertical-align:0.38em[^"]*">−1<\/sup>/);
   assert.equal(html.replace(/<[^>]+>/g,""),text.plain(formula));
   assert.ok(text.html("中文<img src='bad'>").includes("&lt;img"));
 });

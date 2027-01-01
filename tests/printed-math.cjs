@@ -3,7 +3,7 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"), vm=require("node:vm"), path=require("node:path");
 const context=vm.createContext({});
-for(const name of ["math-art","bitmap-math","printed-math"]) {
+for(const name of ["science","math-document","scientific-spans","text","math-art","bitmap-math","printed-math"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/"+name+".js"),"utf8"),context);
 }
 const {FulltextPrintedMath:M,FulltextBitmapMath:B}=context;
@@ -20,6 +20,26 @@ test("a curly brace needs both three-piece outlines including the overlapping wa
   marks[1].x-=2;
   marks.splice(3,3);
   assert.equal(decode(),undefined);
+});
+test("a bibliography link after a formula remains visible without turning into a mathematical index",()=>{
+  const s="P=q[37].";
+  const print=Array.from(s,(c,i)=>{
+    const x=6+i*5+(i>=3?3:0);
+    return [c,x,16,x+5,9,0,c.charCodeAt(0),1,"",i>=3 && i<=6?"#000066":""];
+  });
+  const rect=[6,6,49,19],lines=[{text:"P = q [37].",rect}];
+  const eq={fullRect:rect,eraseRect:[4,4,52,22],lines};
+  const layout={mathInk:{print,faces:["Math"],marks:[],rules:[]},lines,blocks:[]};
+  const project=(number,rect)=>M.project(eq,{...layout,formulaCitations:[{number,rect}]});
+  const r=[24,8,44,18];
+  const a=project(37,r);
+  assert.equal(a.latex,"P=q");
+  assert.equal(a.glyphs.map(g=>g.copy).join(""),s);
+  assert.deepEqual([...a.glyphs].map(g=>g.order),[0,1,2,3,4,5,6,7]);
+  assert.equal(M.project(eq,layout).latex,s);
+  assert.equal(project(38,r).latex,s);
+  assert.equal(project(37,[24,20,44,30]).latex,s);
+  assert.equal(project(37,[2,8,44,18]).latex,s);
 });
 test("display italics retain their shear and side-bearing clip, not an invalid matrix",()=>{
   const p=(c,x)=>[c,x,16,x+5,9,0,c.charCodeAt(0),1,"",""];
@@ -141,7 +161,7 @@ test("overlapping display margins move only if both printed tags and expressions
 });
 function displayFixture(){
   const ctx=vm.createContext({FulltextPrintedMath:M});
-  for(const file of ["text","equations"])
+  for(const file of ["science","math-document","scientific-spans","text","equations"])
     vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/"+file+".js"),"utf8"),ctx);
   const ink={print:[],faces:["Body"],rules:[],marks:[],roofs:[]};
   const layout={width:600,height:800,mathInk:ink,lines:[],blocks:[],regions:[]};
@@ -153,6 +173,76 @@ function displayFixture(){
   const api=ctx.FulltextEquations._test;
   return {layout,ink,row,api,extract:()=>api.extractDisplayEquations(layout)};
 }
+test("a baseline-encoded square matches normalized extraction without changing the painted glyph",()=>{
+  const {layout,row}=displayFixture(),line=row("Y=(ab)²",50,48),tag=row("(3)",126,48);
+  line.glyphBoxes.at(-1)[0]="2";
+  const eq={fullRect:[49,36,148,51],eraseRect:[47,33,150,53],number:"(3)",
+    lines:[line],numberLines:[tag],numberRect:tag.rect,size:10};
+  layout.lines=[line,tag];
+  const result=M.project(eq,layout);
+  assert.equal(result.latex,"Y=(ab)^{2}");
+  assert.equal(result.glyphs.find(g=>g.c==="²").copy,"²");
+  line.glyphBoxes.at(-1)[0]="3";
+  assert.equal(M.project(eq,layout),undefined);
+});
+test("an outlined infinity index and a small capital subscript do not become baseline operands",()=>{
+  const t=(c,x,y,em,artIndex)=>({c,x,r:x+2,y,em,artIndex});
+  assert.equal(M._test.expression([t("A",0,10,9),t("=",2,10,9),t("ε",4,10,9,0),t("∞",6,10,4,1)],[]),
+    "A=\\varepsilon_{\\infty}");
+  assert.equal(M._test.expression([t("x",0,10,6),t("=",2,10,6),t("δ",4,10,6,0),t("P",6,11.4,5.5)],[]),
+    "x=\\delta_{P}");
+  assert.equal(M._test.expression([t("x",0,10,6),t("=",2,10,6),t("δ",4,10,6,0),t("P",6,10,5.5)],[]),
+    "x=\\delta P");
+});
+test("stroked radicals and bars require a complete connected hook, no unrelated strokes or clipped pen",()=>{
+  const A=context.FulltextMathArt,ink={},matrix=[1.2,0,0,1,0,0],clip=[0,0,150,80];
+  const add=(p,w=.52)=>A.collect(ink,p,matrix,clip,w,"round");
+  add([0,3,29,1,5,28]);add([0,5,28.2,1,7,34],1.04);
+  add([0,7.2,34,1,10,17,0,10,17,1,35,17,0,12,26,1,31,26]);
+  const pen=()=>A.strokeRoots(ink.strokes,[1,14,48,35],12);
+  const result=pen();
+  assert.equal(result.art.length,1);
+  assert.equal(result.terms.map(q=>q.c).join(""),"√\u0305");
+  assert.equal(result.rules.length,1);
+  add([0,-1,25,1,14,25]);add([0,0,34,2,5,7]);
+  assert.equal(ink.strokes.length,5);
+  const broken=structuredClone(ink.strokes);broken[1][0]+=1;
+  assert.equal(A.strokeRoots(broken,clip,12),undefined);
+  add([0,20,25,1,22,27]);assert.equal(pen(),undefined);
+  for(let i=0;i<800;i++)add([0,0,7,1,3,7]);
+  assert.ok(ink.penOverflow);
+});
+test("extended square brackets accept a single attached middle segment",()=>{
+  const a=(c,x,y,w,h)=>({c,x,r:x+w,t:y,b:y+h,pen:[[],[]]});
+  const parts=[a("[top",1,1,3,9),a("[bottom",1,15,3,9),a("stem",1,9,1,7),
+    a("]top",26,1,3,9),a("]bottom",26,15,3,9),a("stem",28,9,1,7)];
+  const decode=()=>context.FulltextMathArt.decode(parts,8);
+  assert.equal(decode().terms.map(q=>q.c).join(""),"[]");
+  parts[2].x+=1;
+  assert.equal(decode(),undefined);
+  parts.pop();
+  assert.equal(decode(),undefined);
+});
+test("two distinct clip frames can recover the next display's multipart numerator, atomically",()=>{
+  function pair(bad=false,obstacle=false){
+    const {row,layout,api,ink}=displayFixture();
+    const a=row("R=X",50,65),b=row("K=",50,104),num=row("YZ",78,93),den=row("Q",80,114);
+    const t1=row("(1)",161,66),t2=row(bad?"(7)":"(2)",161,119);
+    ink.frames=[[49,53,97,69],[49,84,100,117]];
+    ink.rules=[[72,101,98,.46]];
+    layout.lines=[a,b,num,den,t1,t2];
+    const bands=[{number:"(1)",numberRect:t1.rect,numberLines:[t1],lines:[a,num],size:10,
+      eqRect:[49,53,97,95],fullRect:[49,53,182,95]},
+      {number:"(2)",numberRect:t2.rect,numberLines:[t2],lines:[b,den],size:10,
+       eqRect:[49,91,102,117],fullRect:[49,91,182,121]}];
+    api.resolveOverlaps(bands,layout,new Set(),obstacle?[[70,87,95,90]]:[],[],600,800);
+    return bands;
+  }
+  const ok=pair();
+  assert.deepEqual(ok.map(e=>e.lines.length),[1,3]);
+  assert.ok(ok[0].fullRect[3]<ok[1].fullRect[1]);
+  for(const keep of [pair(true),pair(false,true)])assert.deepEqual(keep.map(e=>e.lines.length),[2,2]);
+});
 test("three overlapping displays need three independent successful parses",()=>{
   const run=({bad=0,blocked=false,folio=true}={})=>{
     const {row,layout,api}=displayFixture();
@@ -278,6 +368,124 @@ test("a reaction shaft and the temperature above it stay separate from subtracti
   assert.equal(M._test.expression([...arrow,...label.slice(0,-1)],[]),"");
   assert.equal(M._test.expression([p("A",0),p("−",6),p("B",12),p("→",18),p("C",24)],[]),"A-B\\to C");
 });
+test("a reaction can carry reagent subscripts on both sides of its shaft",()=>{
+  const p=printedToken;
+  const row=[p("A",0),p("−",8,20,10,8),p("−",14,20,10,8),p("→",20,20,10,8),p("B",32)];
+  const above=[p("+",10,12,7,4),p("H",14,12,7,4),p("2",18,14,5,3),p("O",21,12,7,4)];
+  const below=[p("−",12,27,7,4),p("H",16,27,7,4),p("2",20,29,5,3)];
+  const order=[];
+  assert.equal(M._test.expression([...row,...above,...below],[],false,order),
+    "A\\underset{-\\mathrm{H}_{2}}{\\overset{+\\mathrm{H}_{2}\\mathrm{O}}{\\longrightarrow}}B");
+  assert.equal(new Set(order).size,row.length+above.length+below.length);
+  assert.equal(order.filter(s=>s.shaft).length,2);
+  assert.equal(M._test.expression([...row,...above,...below.slice(1)],[]),"");
+  assert.equal(M._test.expression([...row,...above,p("q",17,26,7,4)],[]),"");
+});
+test("a chemical bond is not an equation boundary before a wrapped product",()=>{
+  const p=printedToken;
+  const top=Array.from("X=Y+A→BC",(c,i)=>p(c,6*i));
+  const end=[p("+",8,38),p("H",14,38),p("2",20,41,7,4),p("O",24,38)];
+  const order=[];
+  assert.equal(M._test.expression([...end,...top],[],false,order),"X=Y+A\\to BC+H_{2}O");
+  assert.equal(new Set(order).size,top.length+end.length);
+  assert.equal(M._test.expression([...top,...end.slice(1)],[]),"");
+  assert.equal(M._test.expression([...top,...end,p("=",30,38),p("C",36,38)],[]),"");
+  assert.equal(M._test.symbol("Y","","AdvTT432ab7ab",89),"→");
+  assert.equal(M._test.symbol("Y","","TimesNewRoman",89),"Y");
+});
+test("a numbered display at the column foot requires independent formula evidence",()=>{
+  const {layout,row,extract}=displayFixture();
+  const line=row("K=Aexp(Q/RT)",65,700),tag=row("(7)",251,700);
+  layout.lines.push(line,tag);
+  const hint={role:"footer",rect:line.rect.slice()};
+  layout.regions.push(hint);
+  assert.equal(extract().length,0);
+  layout.regions.push({role:"formula",rect:line.rect.slice()});
+  assert.equal(extract()[0]?.physicalLatex,"K=A\\exp(Q/RT)");
+  hint.role="table";
+  assert.equal(extract().length,0);
+  hint.role="footer";
+  layout.lines.pop();
+  assert.equal(extract().length,0);
+});
+test("a narrow tag can close a reaction broken at the arrow but cannot close prose",()=>{
+  function parts(changes={},other={}){
+    const {row}=displayFixture();
+    const first={...row("CuO(s)+H2(g)→",350,100),equation:false,...changes};
+    const last={...row("Cu(s)+H2O(g)(ΔG=35kJmol−1)(4)",383,113),text:"Cu(s)+H2O(g)(ΔG=35kJmol−1) (4)",equation:false,...other};
+    return M.splitTags([first,last],new Set(),600);
+  }
+  assert.equal(parts().length,3);
+  assert.ok(parts().every(l=>l.equation));
+  assert.equal(parts()[2].text,"(4)");
+  assert.equal(parts({tableCell:true}).length,2);
+  assert.equal(parts({text:"See the previous row →"}).length,2);
+  assert.equal(parts({},{ocr:true}).length,2);
+});
+test("phase-labelled reactants may end at the arrow without losing a wrapped energy",()=>{
+  const p=printedToken;
+  const make=(s,x,y)=>Array.from(s,(c,i)=>p(c,x+i*6,y));
+  const top=make("Fe(s)+S(s)→",0,20);
+  const tail=make("FeS(s)(ΔG=35kJmol−1at900K)",12,34);
+  for(const g of tail.slice(17,19)){g.y=30;g.em=7;}
+  const order=[];
+  assert.equal(M._test.expression([...tail,...top],[],false,order),
+    "Fe(s)+S(s)\\to FeS(s)\\quad(\\Delta G=35\\,\\mathrm{kJ}\\,\\mathrm{mol}^{-1}\\text{ at }900\\,\\mathrm{K})");
+  assert.equal(new Set(order).size,top.length+tail.length);
+  assert.equal(order.map(p=>p.c).join(""),[...top,...tail].map(p=>p.c).join(""));
+  assert.equal(M._test.expression([...top,...make("Anotherparagraph",12,34)],[]),"");
+  assert.equal(M._test.expression([...top,...tail.slice(0,-1)],[]),"");
+  assert.equal(M._test.symbol("D","","AdvPS3F4C13",68),"Δ");
+  assert.equal(M._test.symbol("D","","Body",68),"D");
+  assert.equal(M._test.symbol("D","","AdvPS3F4C13",67),"D");
+});
+test("a printer's four bracket corners require complete aligned numeric rows",()=>{
+  const f="AdvP4C4E46",p=printedToken;
+  const caps=Array.from("2345",(c,i)=>({
+    ...p(M._test.symbol("?",c,f,50+i),i%2?70:15,i>1?27:10,10,5,true),face:f
+  }));
+  assert.equal(caps.map(g=>g.c).join(""),"⎡⎤⎣⎦");
+  assert.equal(M._test.symbol("2","2","Body",50),"2");
+  const body=[p("G",0),p("=",6),...caps,p("−",23,17),p("2",28,17),
+    p("0",46,17),p("1",59,17),p("3",25.5,29),p("4",46,29),p("0",59,29)];
+  body[0].y=body[1].y=23;
+  const order=[];
+  assert.equal(M._test.expression(body,[],false,order),"G=\\begin{bmatrix}-2&0&1\\\\3&4&0\\end{bmatrix}");
+  assert.equal(new Set(order).size,body.length);
+  assert.equal(M._test.expression(body.filter(t=>t!==caps[2]),[]),"");
+  assert.equal(M._test.expression(body.slice(0,-1),[]),"");
+  assert.equal(M._test.expression([...body.slice(0,-1),p("0",64,29)],[]),"");
+  assert.equal(M._test.expression(body,[{}]),"");
+});
+test("left isotope indices do not become powers of a plus or bracket",()=>{
+  const p=printedToken,lead=[p("A",1),p("=",7),p("[",13)];
+  const isotope=(x,n)=>[p("1",x,16,7,3),p(n,x+3,16,7,3),p("O",x+6),p("−",x+11,16,7,4)];
+  const sample=[...lead,...isotope(18,"6"),p("+",35),...isotope(42,"8"),p("]",58)];
+  const order=[];
+  assert.equal(M._test.expression(sample,[],false,order),"A=[{}^{16}O^{-}+{}^{18}O^{-}]");
+  assert.equal(new Set(order).size,sample.length);
+  sample.splice(-2,1);
+  assert.equal(M._test.expression(sample,[]),"");
+  assert.equal(M._test.expression([p("a",0),p("=",5),p("x",10),p("2",15,16,7)],[]),"a=x^{2}");
+});
+test("a centred short STIX bar follows a repeated variable and not an unrelated roof",()=>{
+  const p=printedToken;
+  const mark={...p("\u0305",2,18,10,3),face:"ABCDEF+STIXGeneral-Regular",code:175};
+  const sample=[p("a",0,20,10,3),p("b",3,20,10,3),mark,p("2",6,22,7,3),p("=",11),
+    p("∑",19,21.5,14,12),p("i",19,30,7,3),p("=",22,30,7,4),p("1",26,30,7,3),p("n",23,10,7,4),
+    p("a",33,20,10,3),p("b",36,20,10,3),p("2",39,22,7,3)];
+  const order=[];
+  assert.equal(M._test.expression(sample.slice().reverse(),[],false,order),
+    "\\bar{ab}_{2}=\\sum_{i=1}^{n}ab_{2}");
+  assert.equal(new Set(order).size,sample.length);
+  assert.equal(M._test.symbol("å","","EuclidSymbol",156),"∑");
+  assert.equal(M._test.symbol("å","","Body",156),"å");
+  assert.equal(M._test.symbol("å","","EuclidSymbol",155),"å");
+  mark.code=196;
+  assert.equal(M._test.expression(sample,[]),"");
+  mark.code=175;sample[10].c="q";
+  assert.equal(M._test.expression(sample,[]),"");
+});
 test("a raised full-size minus follows the prime in a negative power",()=>{
   const p=printedToken;
   const row=[p("y",1),p("=",7),p("μ",13),p("′",18,16,7,2),p("−",20,17,10,4),p("2",24,16,7)];
@@ -319,6 +527,22 @@ test("a new row starting with multiplication can place its root below a fraction
   const rules=[{x:16,r:26,y:17,w:.5},{x:29,r:36,y:31,w:.4}];
   assert.equal(M._test.expression(row,rules),"a=\\frac{x}{y}\\times\\sqrt{z}");
   assert.equal(M._test.expression(row,rules.slice(0,1)),"");
+});
+test("a lower index belongs to the base sharing the columns of a fractional power",()=>{
+  const p=printedToken;
+  const row=[p("d",1),p("1",6,12,5,3),p("n",6,17,5,3),p("−",11),p("d",19),
+    p("1",24,11,5,3),p("n",24,16,5,3),p("o",24,22,7.5,4),p("=",34),p("k",42),p("t",47)];
+  const rules=[{x:6,r:9,y:13,w:.25},{x:24,r:27,y:12,w:.25}];
+  assert.equal(M._test.expression(row,rules),"d^{\\frac{1}{n}}-d_{o}^{\\frac{1}{n}}=kt");
+});
+test("a small raised fraction after an extensible ratio is an exponent, a level fraction is not",()=>{
+  const p=printedToken;
+  const row=[p("K",1),p("=",7),p("(",14,6,10,6,true),p("a",21,14),p("b",21,27),
+    p(")",27,6,10,6,true),p("1",32,4,6,3),p("2",32,11,6,3),p("X",37)];
+  const rules=[{x:20,r:27,y:17,w:.4},{x:32,r:35,y:6,w:.3}];
+  assert.equal(M._test.expression(row,rules),"K=(\\frac{a}{b})^{\\frac{1}{2}}X");
+  const flat=row.map((g,i)=>i===6 || i===7?{...g,y:g.y+10}:g);
+  assert.equal(M._test.expression(flat,[rules[0],{...rules[1],y:16}]),"K=(\\frac{a}{b})\\frac{1}{2}X");
 });
 test("a signed one-digit fraction can be a power or a neighboring multiplier",()=>{
   const p=printedToken;

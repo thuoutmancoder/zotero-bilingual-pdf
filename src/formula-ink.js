@@ -247,8 +247,15 @@ var FulltextFormulaInk = (() => {
     if(/\\pi\b/.test(hints) && !all.some(t=>t.c==="π"))return {rect};
     const tree=row(all,em);
     if(!tree || !tree.some(t=>t.c==="="))return {rect};
-    const {tex,xml}=format(tree);
-    return {rect,latex:tex,math:'<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" displaystyle="true">'+xml+'</math>'};
+    return typeset(tree,{rect},false);
+  }
+  function typeset(tree,box,printed) {
+    const ir=globalThis.FulltextMathDocument;
+    const doc=ir?.terms(tree,printed?"baseline":"geometry");
+    if(doc?.unresolved)return;
+    const {tex,xml}=format(doc?ir.operands(doc):tree,printed);
+    const result={...box,latex:tex,math:'<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" displaystyle="true">'+xml+'</math>'};
+    return doc?ir.bind(result,doc):result;
   }
   // A PDF can paint a numerator after the next equation's number, or
   // paint the two indices at identical x positions. Work in physical
@@ -398,7 +405,8 @@ var FulltextFormulaInk = (() => {
   }
 
   function recover(eq,ink) {
-    if(!ink?.print?.length || ink.overflow || ink.printOverflow || !eq.number ||
+    if(!ink?.print?.length || !Array.isArray(ink.frames) || !Array.isArray(ink.marks) ||
+       ink.overflow || ink.printOverflow || !eq.number ||
        !eq.numberRect || !eq.eqRect || !eq.lines.length ||
        eq.lines.some(l=>l.ocr || l.rotation || l.tableCell))return;
     const tag=eq.numberRect, mid=(tag[1]+tag[3])/2;
@@ -434,11 +442,10 @@ var FulltextFormulaInk = (() => {
          !/^(?:[A-Za-z0-9.;′″]|sqrt|frac)$/.test(c)))return;
     const tree=baselineRow(all);
     if(!tree || !tree.some(g=>g.c==="=") || tree.some(g=>g.c==="=" && (g.sub || g.sup)))return;
-    const {tex,xml}=format(tree,true);
     if(/[A-Za-z]{5,}/.test(tree.map(g=>g.c.length===1?g.c:" ").join("")))return;
     rect[0]=Math.min(rect[0],...text.map(g=>g.x));
     rect[2]=Math.max(rect[2],...text.map(g=>g.r));
-    return {rect,em,latex:tex,math:'<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" displaystyle="true">'+xml+'</math>'};
+    return typeset(tree,{rect,em},true);
   }
 
   return {read,recover};

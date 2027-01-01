@@ -12,12 +12,14 @@ MANIFEST = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
 VERSION = MANIFEST["version"]
 PACKAGE = ROOT / f"{MANIFEST['name']}-{VERSION}.xpi"
 
-MODULES = """ai-service bitmap-math bootstrap columns comparison composition destinations document-ai
-editorial equations flow fonts formula-ink fulltext inline-math integrity layout links locale math-art native
-ocr-worker ocr output platform preferences prefs printed-math proof providers reader-links reading recognition scheduler
-scholarly slices spread table-art text translation typesetter usage""".split()
+MODULES = """ai-service bitmap-math bootstrap columns comparison composition destinations document-ai editorial
+equations flow fonts formula-ink fulltext inline-math integrity layout line-breaker links locale math-art
+math-document native ocr ocr-worker output paragraphs platform preferences prefs printed-math proof
+providers reader-links reading recognition reference-view scan-evidence scheduler scholarly science
+scientific-spans slices spread table-art text translation typesetter usage verification vision""".split()
 VENDOR = {
-    "pdf-lib.min.js": "0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e3bc694f",
+    # Two parser corrections. tests/test_release.py also verifies the upstream bytes.
+    "pdf-lib.min.js": "a519ea2272877caedefd93b6a55b16b90530019045c23d5cd4ab10b2f2c7fab9",
     "pdf-lib.LICENSE.md": "f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb",
     "ocr/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
     "ocr/LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",

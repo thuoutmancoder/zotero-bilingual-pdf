@@ -59,6 +59,18 @@ test("queued requests rotate between PDFs and use the combined budget",async()=>
   await tick();finish();await lock;await Promise.all(requests);
   assert.deepEqual(order,[1,2,3,1,2,1]);
 });
+test("a lone CPU client reuses one slot after successes and failures",async()=>{
+  const {S}=scheduler(), slots=[];
+  for(const fail of [false,false,true,false,true,false]){
+    const next=S.inference(()=>{},async slot=>{
+      slots.push(slot);
+      if(fail)throw Error("deadline");
+    });
+    if(fail)await assert.rejects(next,/deadline/);
+    else await next;
+  }
+  assert.deepEqual(slots,[0,0,0,0,0,0]);
+});
 test("local inference does not interleave replies on one pipe or start ten model instances",async()=>{
   const {S}=scheduler(),slots=new Set();
   let peak=0;

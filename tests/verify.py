@@ -81,23 +81,27 @@ for variant, zh, en in variants:
             assert direction * (glyphs[script]["y0"] - glyphs[base]["y0"]) > 0
     print(variant, zh, en, "font and script placement OK")
 
-for file in ["Dual","Mono","Spread","ColumnDual","ColumnMono","ColumnSpread","AgainMono","AgainSpread","AgainColumnSpread"]:
+for file in ["Dual","Mono","Spread","ColumnDual","ColumnMono","ColumnSpread","AgainMono","AgainSpread","AgainColumnSpread",
+             "RestoredDual","RestoredColumnDual","RoundTripColumnSpread"]:
     reader = PdfReader(root/(file+".pdf"))
     dual, spread = file.endswith("Dual"), file.endswith("Spread")
-    assert reader.page_labels == ([label+"1","1",label+"2","2"] if dual else ["1","2"]), file
-    assert [reader.get_destination_page_number(entry) for entry in reader.outline] == ([1,3] if dual else [0,1]), file
+    restored = file.startswith("Restored")
+    labels = ["1",label+"1","2",label+"2"] if restored else [label+"1","1",label+"2","2"]
+    targets = [0,2] if restored else [1,3]
+    assert reader.page_labels == (labels if dual else ["1","2"]), file
+    assert [reader.get_destination_page_number(entry) for entry in reader.outline] == (targets if dual else [0,1]), file
     for i, (left, right) in enumerate(zip(original, translated)):
         a, b = text(left), text(right)
         if dual:
-            assert text(reader.pages[i*2]) == b, file
-            assert text(reader.pages[i*2+1]) == a, file
+            assert text(reader.pages[i*2]) == (a if restored else b), file
+            assert text(reader.pages[i*2+1]) == (b if restored else a), file
         elif spread:
-            assert text(reader.pages[i]) == (a+b if file.startswith("Again") else b+a), file
+            assert text(reader.pages[i]) == (a+b if file.startswith(("Again","RoundTrip")) else b+a), file
         else:
             assert text(reader.pages[i]) == b, file
     assert len(reader.pages[0].get("/Annots", [])) == (4 if spread else 2), file
     with pdfplumber.open(root/(file+".pdf")) as doc:
-        names = {char["fontname"].split("+")[-1] for char in doc.pages[0].chars}
+        names = {char["fontname"].split("+")[-1] for char in doc.pages[1 if restored else 0].chars}
         for family in variants[0][1:]:
             assert any(matches_font(name, family) for name in names), (file, family)
         if spread:

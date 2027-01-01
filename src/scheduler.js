@@ -64,8 +64,10 @@ var FulltextScheduler = (() => {
         if (slot < 0) return;
         const op = pending.shift();
         busy[slot] = true;
+        // Release before the caller can enqueue its next frame or retry.
+        // Otherwise a sequential caller can spuriously load another model.
         Promise.resolve().then(() => { op.check(); return op.work(slot); })
-          .then(op.resolve, op.reject).finally(() => { busy[slot] = false; next(); });
+          .finally(() => { busy[slot] = false; next(); }).then(op.resolve, op.reject);
       }
     }
     return (check, work) => new Promise((resolve, reject) => {
@@ -98,7 +100,11 @@ var FulltextScheduler = (() => {
         try { check(); } catch (e) { finish(reject, e, true); return; }
         tick = setTimeout(poll, 300);
       };
-      timer = setTimeout(() => finish(reject, new Error("请求超时"), true), ms);
+      timer = setTimeout(() => {
+        const error = new Error("请求超时");
+        error.code = "DEADLINE_EXCEEDED";
+        finish(reject, error, true);
+      }, ms);
       poll();
       if (!ended) Promise.resolve().then(() => start(fn => { cancel = fn; }))
         .then(v => finish(resolve, v), e => finish(reject, e));

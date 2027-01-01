@@ -1,6 +1,6 @@
 # Bilingual PDF for Zotero
 
-**[Download the 3.0.1 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/zotero-bilingual-pdf-3.0.1.xpi)** · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.1)
+**[Download the 4.0.5 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple silicon Mac bundle](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
 
 [简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
 
@@ -16,11 +16,13 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 
 ## First translation
 
-1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-3.0.1.xpi`.
+1. Go to **Tools → Plugins** and select **Install Plugin From File** in the gear menu. Choose `zotero-bilingual-pdf-4.0.5.xpi`.
 2. In **Settings → Bilingual PDF**, follow Quick setup. Choose your provider and target language. Change the default `zh-CN` target if needed. Test the connection and select **Save and use**.
 3. Skip the optional recognition kit for a clean text PDF. Choose your output, then right-click the original PDF or its library item and select **Translate PDF**.
 
-**Upgrading from 2.8**　Install the update with the same extension ID. Keep your existing ONNX CPU 2.8.0 kit. Changing the interface language preserves provider language settings. Existing paired attachments can still be compared or exported.
+**Free distribution**　This plugin and its local recognition kits are free (official repository `github.com/thuoutmancoder/zotero-bilingual-pdf`) and never sold through third-party stores.
+
+**Upgrading from 2.8 / 3.0**　Install the update with the same extension ID. Keep your existing ONNX CPU 2.8.0 kit. Changing the interface language preserves provider language settings. Existing paired attachments can still be compared or exported.
 
 ## Which layout should I choose?
 
@@ -32,13 +34,20 @@ Translate a research paper in Zotero 10 or 11. Read the source and translation t
 | Save translated pages as well | Select Translation in addition to the comparison format |
 | Convert a paired attachment offline | Right-click and choose Export selected formats without translating |
 
+## What changed in 4.0.5?
+
+When 3.0 launched, the test folder held 24 papers. By 4.0.5, we tested and refined across **147 English papers (1,401 pages, 742 equation bands)** spanning materials, thermodynamics, XPS, and machine learning—fixing the subtle glitches that interrupt a researcher’s train of thought: keeping `Fe2p` and `Fig. 4 b` upright, preserving original bold weights and multi-piece delimiters in printed equations, and reconnecting short column tails, unclosed instrument parentheses, and wide-table footnotes.
+
+- **Source-faithful printed equations & scientific notation**: Preserves bold/italic weights and 3-piece extensible delimiters; keeps XPS orbitals (`Fe2p`, `Cr2p`, `Cu 2p₃/₂`), ion charges (`H⁺`, `Fe²⁺`), diameter `φ`, carbonyl double bonds `C=O`, and sub-panel labels (`Fig. 4 b`, `Fig. 5 a, b`) upright; recovers truncated Springer / MathTime math glyphs (`Δ`, `β`, `ε`).
+- **Cross-column, cross-page & document-zone continuity**: Fixes 1–3 word column tails, unclosed cross-page parentheses, superscript citation tails around floats (`[22].`) with relocated links, and inline bold instrument parentheses; extracts individual footnotes under wide and rotated tables, restores bullet hanging indents, translates trailing `Disclaimer` notices, and protects `Further reading` and page-1 numbered affiliations.
+- **Optional vision-assisted analysis & page-batch context translation**: Adds opt-in vision-model page detection for OpenAI-compatible and Ollama endpoints (with automatic local fallback), alongside page-batch context translation, a reasoning-mode toggle, and custom glossaries.
+- **Offline format conversion & Apple silicon all-in-one bundle**: Converts between side-by-side and paired-pages PDFs offline; ships `zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz` bundling the universal XPI, native ARM64 ONNX CPU 2.8.0 runtime, and self-check scripts for macOS 14+.
+
 ## What changed in 3.0.1?
 
 - A throttled batch waits before retrying. Papers using the same provider share the wait. If Zotero offers to reuse translated segments after a temporary failure, leave it open and retry the same attachment within an hour.
 - Author names, contact details and publisher notices stay in their original type. Author biographies after references can be translated as prose.
 - The reader now distinguishes more legacy encodings for °C, ε∞, μ′, μ″, reaction arrows and equation labels. It also handles more column breaks, subscripts and reference ranges such as [19–23].
-
-**Upgrading from 3.0.0**　Install the new XPI and keep your ONNX CPU 2.8.0 kit. To apply the fixes to a paper, translate the original PDF again. Existing attachments stay as they are.
 
 ## What changed in 3.0.0?
 
@@ -58,7 +67,7 @@ Built-in English OCR is included. For difficult layouts and equations, extract o
 | Apple silicon (ARM64), macOS 14+ | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
 | Intel Mac, macOS 13.4+ | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | Archive and platform checks. Hardware test pending. |
 
-The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.1/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
+The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
 
 ## Data and maintenance
 

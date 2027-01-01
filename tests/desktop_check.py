@@ -18,6 +18,7 @@ import isolated
 EXTENSION = "zotero-bilingual-pdf@local.zotero"
 FIXTURE = "format-fixture@local.zotero"
 OUTPUTS = ("Dual", "Mono", "Spread", "ColumnDual", "ColumnMono", "ColumnSpread")
+CONVERSIONS = ("RestoredDual", "RestoredColumnDual", "RoundTripColumnSpread")
 
 
 def sha(p):
@@ -119,22 +120,25 @@ def launch(app, root, timeout=750):
 
 def summary(root, report, package, requested):
     hashes = {}
-    for name in OUTPUTS:
+    for name in OUTPUTS + CONVERSIONS:
         file = root/(name+".pdf")
         if file.exists():
             with file.open("rb") as src:
                 if src.read(5) == b"%PDF-" and file.stat().st_size > 1200:
                     hashes[name] = sha(file)
+    conversions = {name:hashes.pop(name) for name in CONVERSIONS if name in hashes}
     success = bool(report.get("ok") and report.get("unchanged") and report.get("searchMatches") == [1,1,1]
                    and len(hashes)==len(OUTPUTS) and (not requested or (report.get("worker","").startswith("ONNX CPU ") and ("可用" in report["worker"] or "passed" in report["worker"])))
-                   and report.get("convertedSplit")==1)
+                   and report.get("convertedSplit")==1 and len(report.get("restored", []))==2
+                   and len(conversions)==len(CONVERSIONS))
     # Include just this compact report if submitting feedback. The real stage
     # log, synthetic outputs and temporary profile remain in the test folder.
     return {"ok":success, "locale":report.get("locale"), "setup":report.get("setup"), "meter":report.get("meter"), "zotero": report.get("zotero"), "platform":report.get("platform"),
             "xpi":sha(package), "stage": report.get("stage"), "recognition":report.get("worker"),
             "fonts":report.get("fonts",{}).get("resolved"), "outputs":hashes,
             "sourcePreserved":report.get("unchanged"), "searchMatches":report.get("searchMatches"),
-            "convertedSplit":report.get("convertedSplit")}
+            "convertedSplit":report.get("convertedSplit"), "restored":report.get("restored"),
+            "conversions":conversions}
 
 
 def main():

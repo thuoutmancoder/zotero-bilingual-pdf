@@ -212,7 +212,7 @@ function startup() {
       "Incorrect test counter · "+JSON.stringify(tested));
     el("sfb-usage-toggle").click();
     await snapshotPane("usage");
-    require(!el("sfb-usage").hidden && el("sfb-usage-rows").children.length===6,"No usage panel");
+    require(!el("sfb-usage").hidden && el("sfb-usage-rows").children.length===7,"No usage panel");
     el("sfb-usage-toggle").click();
     usage.clear(); calls=0;
     require(usage.snapshot().total.requests===0, "Counter reset failed");
@@ -341,6 +341,48 @@ function startup() {
     const wide = await menu(dual).get(english ? "Save a side-by-side PDF" : "另存为左右并排 PDF")();
     require(wide?.isPDFAttachment() && report.calls === calls, "Saving a spread failed");
     await IOUtils.copy(await wide.getFilePathAsync(), file("AgainSpread.pdf"));
+    await stage("restoring paired pages");
+    const libraryMenu = items => {
+      const entries = Zotero.MenuManager._menuManager.getCustomMenuOptions("main/library/item")
+        .find(option => option.pluginID === id).menus;
+      const visible = new Map();
+      for (const entry of entries) {
+        const menuElem = Zotero.getMainWindow().document.createXULElement("menuitem");
+        const ctx = { items, menuElem, setVisible(value) { ctx.visible = value; } };
+        entry.onShowing(null, ctx);
+        if (ctx.visible) visible.set(menuElem.getAttribute("label"), () => entry.onCommand(null,ctx));
+      }
+      return visible;
+    };
+    const restoreLabel = english ? "Save a paired-pages PDF" : "另存为双语全文 PDF";
+    const columnLabel = english ? "Save a paired-columns PDF" : "另存为单栏双语 PDF";
+    const restore = libraryMenu([wide]);
+    const pairedItem = result.saved.find(o => o.key === "Dual").attachment;
+    require(restore.size === 1 && restore.has(restoreLabel) && !libraryMenu([item]).has(restoreLabel) &&
+      !libraryMenu([pairedItem]).has(restoreLabel) && !libraryMenu([wide,pairedItem]).size, "Wrong library menu");
+    const sourceHash = await wide.attachmentHash;
+    const back = await restore.get(restoreLabel)();
+    require(back?.isPDFAttachment() && back.parentID === parent.id && back.id !== pairedItem.id &&
+      sourceHash === await wide.attachmentHash && report.calls === calls, "Library reverse export failed");
+    require(!/(?:左右并排|Side by side)/i.test(back.attachmentFilename), "Repeated output suffix");
+    const restored = opened({ attachment:back });
+    require(restored?._internalReader?.splitType === "vertical", "Recovered pages did not open in comparison view");
+    require(menu(restored).has(english ? "Save a side-by-side PDF" : "另存为左右并排 PDF"), "Missing round trip");
+    await IOUtils.copy(await back.getFilePathAsync(), file("RestoredDual.pdf"));
+    const columnInput = result.saved.find(o => o.key === "ColumnSpread").attachment;
+    const columnReader = await Zotero.Reader.open(columnInput.id);
+    await columnReader._initPromise;
+    require(libraryMenu([columnInput]).has(columnLabel) && menu(columnReader).has(columnLabel) &&
+      menu(columnReader).size === 1, "Missing reader or library column command");
+    const backColumn = await menu(columnReader).get(columnLabel)();
+    require(backColumn?.isPDFAttachment() && backColumn.parentID === parent.id && report.calls === calls,
+      "Reader reverse export failed");
+    await IOUtils.copy(await backColumn.getFilePathAsync(), file("RestoredColumnDual.pdf"));
+    report.restored = [back,backColumn].map(a=>a.getField("title").split(" · ")[0]);
+    const roundTrip = await libraryMenu([backColumn]).get(english ? "Save a side-by-side PDF" : "另存为左右并排 PDF")();
+    require(roundTrip?.isPDFAttachment() && libraryMenu([roundTrip]).has(columnLabel) &&
+      roundTrip.parentID === parent.id && report.calls === calls, "Lost the column layout on a second conversion");
+    await IOUtils.copy(await roundTrip.getFilePathAsync(), file("RoundTripColumnSpread.pdf"));
     const cache = await Zotero.PDFWorker.getFullText(result.saved.find(o=>o.key === "ColumnSpread").attachment.id, null, true);
     const normalized = cache.text.replace(/\s+/g, "");
     report.caption = normalized.slice(normalized.indexOf("FeSiCr"), normalized.indexOf("FeSiCr") + 32);
