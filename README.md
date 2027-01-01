@@ -2,7 +2,7 @@
 
 **[下载插件 4.0.5](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple 芯片 Mac 一体化包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [各平台识别包](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [更新说明与校验值](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
 
-[English](README.en.md) · [图文使用指南](docs/使用指南.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
+[English](README.en.md) · [图文使用指南](docs/使用指南.md) · [Apple 芯片 Mac 指南](tools/Mac试用.md) · [本地识别](local-ai/portable/使用说明.md) · [反馈问题](SUPPORT.md) · [开发故事](#我最想译好的是第-25-篇论文)
 
 在 Zotero 10 和 11 里直接翻译科研 PDF，把译文或对照版保存为新附件。原始 PDF 保留。常用流程只需安装 XPI 并配置自己的翻译接口，无需额外的 Zotero 插件或常驻 PDF 转换服务。
 
@@ -67,7 +67,7 @@
 | macOS 14 起，Apple 芯片（ARM64） | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | 已检查包内架构和依赖，尚未在 Apple 芯片 Mac 上实机验证 |
 | macOS 13.4 起，Intel | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | 已检查原生架构、依赖和系统最低版本，待实机验证 |
 
-Mac 包未经 Apple 开发者签名和公证。插件 XPI 为通用版。开发者可在独立测试配置中检查本机 PDF 导出，步骤见 [Windows 试用](tools/Windows试用.md) 和 [Apple 芯片 Mac 试用](tools/Mac试用.md)。
+Mac 包未经 Apple 开发者签名和公证。若浏览器下载解压后测试提示 `python3.12` 被拦截，请先阅读 [Apple 芯片 Mac 安装与 `python3.12` 排障指南](tools/Mac试用.md)（在终端执行 `xattr -dr com.apple.quarantine` 或用 `curl` 下载解压）。插件 XPI 为通用版。开发者可在独立测试配置中检查本机 PDF 导出，步骤见 [Windows 试用](tools/Windows试用.md) 和 [Apple 芯片 Mac 指南](tools/Mac试用.md)。
 
 翻译使用自己配置的服务。远程翻译会发送待译内容，额外模型校订会发送原文和初译。公式所在页上传默认关闭。对保密材料可使用本机模型配合本地校订，保持上传关闭。使用前请确认有权处理相关材料，重要公式、数值和单位请对照原件复核。
 

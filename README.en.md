@@ -2,7 +2,7 @@
 
 **[Download the 4.0.5 XPI](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-4.0.5.xpi)** · [Apple silicon Mac bundle](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/zotero-bilingual-pdf-macos-arm64-trial-4.0.5.tar.gz) · [Recognition kits](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v3.0.0) · [Release notes and checksums](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/tag/v4.0.5)
 
-[简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
+[简体中文](README.md) · [Illustrated guide](docs/User-Guide.md) · [Apple silicon Mac guide](tools/Mac试用.md) · [Help and feedback](SUPPORT.md) · [Our story](#the-twenty-fifth-paper)
 
 Translate a research paper in Zotero 10 or 11. Read the source and translation together or save the translation as a separate attachment. Your original PDF stays in the library. Install the XPI and choose a translation provider. The extension handles PDF processing inside Zotero, without a separate PDF conversion server.
 
@@ -67,7 +67,7 @@ Built-in English OCR is included. For difficult layouts and equations, extract o
 | Apple silicon (ARM64), macOS 14+ | [`macos-arm64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-arm64-2.8.0.tar.gz) | Package architecture and dependencies checked. Testing on an Apple silicon Mac is still pending. |
 | Intel Mac, macOS 13.4+ | [`macos-x64`](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v3.0.0/zotero-bilingual-pdf-onnx-macos-x64-2.8.0.tar.gz) | Archive and platform checks. Hardware test pending. |
 
-The Mac kits are unsigned and have not been notarized. Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
+The Mac kits are unsigned and have not been notarized. If a browser-downloaded kit triggers a Gatekeeper warning for `python3.12` or bundled `.dylib`/`.so` libraries, extract it to `~/ZBPDF/` and run `xattr -dr com.apple.quarantine ~/ZBPDF/<folder>` in Terminal (or download with `curl -fLO` and `tar -xzf`), then see the [Apple silicon Mac guide (Chinese)](tools/Mac试用.md). Follow the [setup guide](docs/User-Guide.md) or the [offline PDF guide](https://github.com/thuoutmancoder/zotero-bilingual-pdf/releases/download/v4.0.5/User-Guide.en.pdf) and verify the origin of any local kit before running its code.
 
 ## Data and maintenance
 
